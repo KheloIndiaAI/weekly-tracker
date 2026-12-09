@@ -186,9 +186,17 @@ summary {
 
 /* ---------- The sheet (table view) ---------- */
 
-.sheet-scroll {
-  max-height: calc(100dvh - 13.5rem);
+/* fit: the page scrolls and the header row pins under the app bar (overflow: clip makes no scroll box).
+   scroll: a narrow window, so the sheet scrolls in its own box, both ways. */
+.sheet-scroll.fit {
+  overflow: clip;
+  --stick-top: calc(3.5rem + env(safe-area-inset-top));
+}
+.sheet-scroll.scroll {
+  overflow: auto;
+  max-height: calc(100dvh - 9rem);
   overscroll-behavior: contain;
+  --stick-top: 0px;
 }
 
 .sheet-table {
@@ -207,7 +215,7 @@ summary {
 }
 .sheet-table thead th {
   position: sticky;
-  top: 0;
+  top: var(--stick-top, 0px);
   z-index: 3;
   background: var(--c-head);
   color: var(--c-on-head);
@@ -224,7 +232,7 @@ summary {
   background: var(--c-head-activity);
 }
 .sheet-table td {
-  padding: 7px 8px;
+  padding: 6px 8px;
   vertical-align: middle;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -238,7 +246,7 @@ summary {
   text-align: center;
   padding: 6px 8px;
   position: sticky;
-  top: var(--head-h, 44px);
+  top: calc(var(--stick-top, 0px) + var(--head-h, 44px));
   z-index: 2;
 }
 .sheet-table tbody tr.task-row {
@@ -301,7 +309,7 @@ dialog.sheet[open] {
 @media (min-width: 768px) {
   dialog.sheet {
     margin: 0 0 0 auto;
-    width: 580px;
+    width: min(680px, 92vw);
     height: 100dvh;
     max-height: none;
     border-radius: 0;
@@ -309,6 +317,11 @@ dialog.sheet[open] {
   }
   dialog.sheet[open] {
     animation-name: sheet-in;
+  }
+}
+@media (min-width: 1280px) {
+  dialog.sheet {
+    width: 760px;
   }
 }
 

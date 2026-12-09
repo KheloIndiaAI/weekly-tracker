@@ -5,9 +5,11 @@ import {
   Bold,
   CalendarDays,
   Check,
+  ChevronDown,
   CircleCheckBig,
   Copy,
   ListPlus,
+  MessageSquare,
   PaintBucket,
   Pencil,
   Plus,
@@ -38,7 +40,7 @@ import { btn, field, label, Sheet } from "./ui";
 
 export type RowAction = "up" | "down" | "insertBelow" | "duplicate" | "delete";
 
-const area = `${field} min-h-20 max-h-96 resize-y leading-relaxed [field-sizing:content]`;
+const area = `${field} min-h-16 max-h-80 resize-y leading-relaxed [field-sizing:content]`;
 
 function Swatches({ value, onPick, label: aria }: { value: Highlight; onPick: (value: Highlight) => void; label: string }) {
   return (
@@ -249,12 +251,59 @@ export function RowEditor({
   const confirmLeave = () => !changed || window.confirm("Discard your changes to this task?");
   const sectionName = SECTION_NAME[layout];
 
+  const tool = "inline-flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-lg px-2 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-ink disabled:opacity-35";
+  const openComments = comments?.filter((c) => !c.resolvedAt).length ?? 0;
+
   return (
     <Sheet
       title={isNew ? (tracker ? "New task" : "New activity") : position.serial ? `${tracker ? "Task" : "Activity"} ${position.serial}` : "Task"}
       subtitle={sections.find((s) => s.id === sectionId)?.component}
       onClose={onClose}
       canClose={confirmLeave}
+      toolbar={
+        isNew ? undefined : (
+          <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="Row">
+            <button
+              type="button"
+              onClick={() =>
+                edit(
+                  done
+                    ? { highlight: "none", status: /^\s*(done|completed)\s*$/i.test(draft.status) ? "" : draft.status }
+                    : { highlight: "green", status: draft.status.trim() ? draft.status : tracker ? "Done" : "Completed" }
+                )
+              }
+              aria-pressed={done}
+              className={`mr-1 inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold transition-colors ${
+                done ? "border-good bg-good-soft text-good" : "border-line hover:bg-raised"
+              }`}
+            >
+              {done ? <RotateCcw className="h-4 w-4" aria-hidden /> : <CircleCheckBig className="h-4 w-4" aria-hidden />}
+              {done ? "Done · reopen" : "Mark done"}
+            </button>
+            <button type="button" className={tool} disabled={position.first} onClick={() => onAction("up")} title="Move up" aria-label="Move up">
+              <ArrowUp className="h-4 w-4" />
+            </button>
+            <button type="button" className={tool} disabled={position.last} onClick={() => onAction("down")} title="Move down" aria-label="Move down">
+              <ArrowDown className="h-4 w-4" />
+            </button>
+            <button type="button" className={tool} onClick={() => onAction("insertBelow")} title="Insert a row below" aria-label="Insert a row below">
+              <ListPlus className="h-4 w-4" />
+            </button>
+            <button type="button" className={tool} onClick={() => onAction("duplicate")} title="Duplicate" aria-label="Duplicate">
+              <Copy className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              className={`${tool} hover:bg-danger-soft hover:text-danger`}
+              onClick={() => onAction("delete")}
+              title="Delete row"
+              aria-label="Delete row"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+        )
+      }
       footer={
         <div className="flex items-center gap-2">
           <button
@@ -274,7 +323,7 @@ export function RowEditor({
       }
     >
       <div
-        className="space-y-5"
+        className="space-y-4"
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
             event.preventDefault();
@@ -282,61 +331,44 @@ export function RowEditor({
           }
         }}
       >
-        {!isNew && (
-          <button
-            type="button"
-            onClick={() =>
-              edit(
-                done
-                  ? { highlight: "none", status: /^\s*(done|completed)\s*$/i.test(draft.status) ? "" : draft.status }
-                  : { highlight: "green", status: draft.status.trim() ? draft.status : tracker ? "Done" : "Completed" }
-              )
-            }
-            className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border text-sm font-semibold transition-colors ${
-              done ? "border-good bg-good-soft text-good" : "border-line hover:bg-raised"
-            }`}
-          >
-            {done ? <RotateCcw className="h-4 w-4" aria-hidden /> : <CircleCheckBig className="h-4 w-4" aria-hidden />}
-            {done ? "Marked as done · Reopen" : "Mark as done"}
-          </button>
-        )}
-
-        <label className="block">
-          <span className={label}>{sectionName}</span>
-          <select className={field} value={sectionId} onChange={(event) => setSectionId(event.target.value)}>
-            {sections.map((section) => (
-              <option key={section.id} value={section.id}>
-                {section.component || `Untitled ${sectionName.toLowerCase()}`}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {has("component") && (
-          <CellField title="Component" {...fillProps("component")}>
-            <input
-              className={field}
-              list="component-options"
-              value={draft.component}
-              maxLength={300}
-              autoFocus={isNew}
-              placeholder="e.g. CEO TOPS Meeting"
-              onChange={(event) => edit({ component: event.target.value })}
-            />
-            <datalist id="component-options">
-              {suggestions.components.map((value) => (
-                <option key={value} value={value} />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className={`${label} flex min-h-8 items-center`}>{sectionName}</span>
+            <select className={field} value={sectionId} onChange={(event) => setSectionId(event.target.value)}>
+              {sections.map((section) => (
+                <option key={section.id} value={section.id}>
+                  {section.component || `Untitled ${sectionName.toLowerCase()}`}
+                </option>
               ))}
-            </datalist>
-          </CellField>
-        )}
+            </select>
+          </label>
+
+          {has("component") && (
+            <CellField title="Component" {...fillProps("component")}>
+              <input
+                className={field}
+                list="component-options"
+                value={draft.component}
+                maxLength={300}
+                autoFocus={isNew}
+                placeholder="e.g. CEO TOPS Meeting"
+                onChange={(event) => edit({ component: event.target.value })}
+              />
+              <datalist id="component-options">
+                {suggestions.components.map((value) => (
+                  <option key={value} value={value} />
+                ))}
+              </datalist>
+            </CellField>
+          )}
+        </div>
 
         <CellField title={tracker ? "Immediate action / task" : "Description"} {...fillProps("task")} {...boldProps("task")}>
           <textarea
             ref={(el) => {
               refs.current.task = el;
             }}
-            className={`${area} min-h-24 text-[15px]`}
+            className={`${area} min-h-16 text-[15px]`}
             value={draft.task}
             maxLength={4000}
             onChange={(event) => edit({ task: event.target.value })}
@@ -347,66 +379,67 @@ export function RowEditor({
 
         {tracker && (
           <>
-            <div>
-              <span className={label}>Priority</span>
-              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Priority">
-                {PRIORITIES.map((priority) => (
-                  <button
-                    key={priority}
-                    type="button"
-                    role="radio"
-                    aria-checked={draft.priority === priority}
-                    onClick={() => edit({ priority: draft.priority === priority ? null : priority })}
-                    className={`min-h-10 flex-1 rounded-lg px-3 text-sm font-semibold transition-all sm:flex-none ${
-                      draft.priority === priority ? `pr-${priority} ring-2 ring-current` : "border border-line text-muted hover:bg-raised"
-                    }`}
-                  >
-                    {priority}
-                  </button>
-                ))}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <span className={`${label} flex min-h-8 items-center`}>Priority</span>
+                <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label="Priority">
+                  {PRIORITIES.map((priority) => (
+                    <button
+                      key={priority}
+                      type="button"
+                      role="radio"
+                      aria-checked={draft.priority === priority}
+                      onClick={() => edit({ priority: draft.priority === priority ? null : priority })}
+                      className={`min-h-10 rounded-lg px-1 text-[13px] font-semibold transition-all ${
+                        draft.priority === priority ? `pr-${priority} ring-2 ring-current` : "border border-line text-muted hover:bg-raised"
+                      }`}
+                    >
+                      {priority}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="grid grid-cols-[5.5rem_1fr] gap-2">
+                  <label className="block">
+                    <span className={`${label} flex min-h-8 items-center`}>Days</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      className={field}
+                      value={draft.days ?? ""}
+                      onChange={(event) => {
+                        const value = event.target.value === "" ? null : Math.trunc(Number(event.target.value));
+                        edit({ days: value !== null && Number.isFinite(value) ? value : null, dueDate: null });
+                      }}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className={`${label} flex min-h-8 items-center`}>Expected date</span>
+                    <input
+                      type="date"
+                      className={field}
+                      value={due ?? ""}
+                      onChange={(event) => {
+                        const value = event.target.value || null;
+                        // A picked date is kept as a day count, so it follows the sheet like the Excel formula.
+                        edit(value ? { dueDate: null, days: daysBetween(weekOf, value) + 1 } : { dueDate: null, days: null });
+                      }}
+                    />
+                  </label>
+                </div>
+                <p className="mt-1 flex items-center gap-1.5 text-xs text-muted">
+                  <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  {draft.dueDate
+                    ? `Fixed date: ${formatSheetDate(draft.dueDate)}.`
+                    : draft.days !== null
+                      ? `${formatDay(weekOf, true)} + ${draft.days} days − 1`
+                      : `Days count from ${formatDay(weekOf, true)}`}
+                </p>
               </div>
             </div>
 
-            <div className="rounded-xl border border-line bg-raised/60 p-3">
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block">
-                  <span className={label}>Completion (days)</span>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    className={field}
-                    value={draft.days ?? ""}
-                    onChange={(event) => {
-                      const value = event.target.value === "" ? null : Math.trunc(Number(event.target.value));
-                      edit({ days: value !== null && Number.isFinite(value) ? value : null, dueDate: null });
-                    }}
-                  />
-                </label>
-                <label className="block">
-                  <span className={label}>Expected date</span>
-                  <input
-                    type="date"
-                    className={field}
-                    value={due ?? ""}
-                    onChange={(event) => {
-                      const value = event.target.value || null;
-                      // A picked date is kept as a day count, so it follows the sheet like the Excel formula.
-                      edit(value ? { dueDate: null, days: daysBetween(weekOf, value) + 1 } : { dueDate: null, days: null });
-                    }}
-                  />
-                </label>
-              </div>
-              <p className="mt-2 flex items-center gap-1.5 text-xs text-muted">
-                <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                {draft.dueDate
-                  ? `Fixed date: ${formatSheetDate(draft.dueDate)}.`
-                  : draft.days !== null
-                    ? `Week date ${formatDay(weekOf)} + ${draft.days} days − 1 = ${formatSheetDate(addDays(weekOf, draft.days - 1))}`
-                    : `Enter days or pick a date. Days count from the week date, ${formatDay(weekOf)}.`}
-              </p>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-2">
               <CellField title="Task owner (department)" {...fillProps("owner")}>
                 <input
                   className={field}
@@ -439,83 +472,87 @@ export function RowEditor({
           </>
         )}
 
-        <CellField title={tracker ? "Status" : "Status (as on date)"} {...fillProps("status")} {...boldProps("status")}>
-          <textarea
-            ref={(el) => {
-              refs.current.status = el;
-            }}
-            className={area}
-            value={draft.status}
-            maxLength={8000}
-            onChange={(event) => edit({ status: event.target.value })}
-            placeholder="Where things stand this week"
-          />
-        </CellField>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <CellField title={tracker ? "Status" : "Status (as on date)"} {...fillProps("status")} {...boldProps("status")}>
+            <textarea
+              ref={(el) => {
+                refs.current.status = el;
+              }}
+              className={area}
+              value={draft.status}
+              maxLength={8000}
+              onChange={(event) => edit({ status: event.target.value })}
+              placeholder="Where things stand this week"
+            />
+          </CellField>
 
-        <CellField title={tracker ? "Next steps" : "Next step"} {...fillProps("nextSteps")} {...boldProps("nextSteps")}>
-          <textarea
-            ref={(el) => {
-              refs.current.nextSteps = el;
-            }}
-            className={area}
-            value={draft.nextSteps}
-            maxLength={8000}
-            onChange={(event) => edit({ nextSteps: event.target.value })}
-          />
-        </CellField>
-
-        <p className="-mt-2 text-xs text-muted">
-          Tip: select words and press <Bold className="inline h-3 w-3" aria-label="Bold" /> to make them bold. Use the{" "}
-          <PaintBucket className="inline h-3 w-3" aria-label="paint bucket" /> to colour a single cell.
-        </p>
-
-        <div className="rounded-xl border border-line p-3">
-          <span className={label}>Whole row colour</span>
-          <Swatches value={draft.highlight} label="Whole row colour" onPick={(highlight) => edit({ highlight })} />
-          <span className={`${label} mt-4`}>{tracker ? "Task" : "Description"} text</span>
-          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Text style">
-            {TEXT_STYLES.map((style) => (
-              <button
-                key={style}
-                type="button"
-                role="radio"
-                aria-checked={draft.text === style}
-                onClick={() => edit({ text: style })}
-                className={`min-h-10 rounded-lg border border-line px-3 text-sm transition-colors hover:bg-raised aria-checked:border-accent aria-checked:bg-accent-soft ${
-                  style === "normal" ? "" : `tx-${style}`
-                }`}
-              >
-                {TEXT_STYLE_LABEL[style]}
-              </button>
-            ))}
-          </div>
+          <CellField title={tracker ? "Next steps" : "Next step"} {...fillProps("nextSteps")} {...boldProps("nextSteps")}>
+            <textarea
+              ref={(el) => {
+                refs.current.nextSteps = el;
+              }}
+              className={area}
+              value={draft.nextSteps}
+              maxLength={8000}
+              onChange={(event) => edit({ nextSteps: event.target.value })}
+            />
+          </CellField>
         </div>
 
-        {!isNew && comments && commentActions && (
-          <RowComments rowId={row.id} layout={layout} comments={comments} initialTarget={focusCell} actions={commentActions} />
-        )}
-
-        {!isNew && (
-          <div className="border-t border-line pt-4">
-            <span className={label}>Row</span>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              <button type="button" className={btn.secondary} disabled={position.first} onClick={() => onAction("up")}>
-                <ArrowUp className="h-4 w-4" aria-hidden /> Move up
-              </button>
-              <button type="button" className={btn.secondary} disabled={position.last} onClick={() => onAction("down")}>
-                <ArrowDown className="h-4 w-4" aria-hidden /> Move down
-              </button>
-              <button type="button" className={btn.secondary} onClick={() => onAction("insertBelow")}>
-                <ListPlus className="h-4 w-4" aria-hidden /> Insert below
-              </button>
-              <button type="button" className={btn.secondary} onClick={() => onAction("duplicate")}>
-                <Copy className="h-4 w-4" aria-hidden /> Duplicate
-              </button>
-              <button type="button" className={`${btn.danger} border border-danger/30`} onClick={() => onAction("delete")}>
-                <Trash2 className="h-4 w-4" aria-hidden /> Delete
-              </button>
+        <details className="group rounded-xl border border-line">
+          <summary className="flex min-h-11 list-none items-center gap-2 px-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+            <PaintBucket className="h-4 w-4 text-muted" aria-hidden />
+            Row colour &amp; text style
+            <span
+              aria-hidden
+              className={`ml-1 h-4 w-4 rounded-full border border-line-strong/60 ${draft.highlight !== "none" ? `hl-${draft.highlight}` : "bg-surface"}`}
+            />
+            <span className="text-xs font-normal text-muted">{TEXT_STYLE_LABEL[draft.text]}</span>
+            <ChevronDown className="ml-auto h-4 w-4 text-muted transition-transform group-open:rotate-180" aria-hidden />
+          </summary>
+          <div className="border-t border-line p-3">
+            <span className={label}>Whole row colour</span>
+            <Swatches value={draft.highlight} label="Whole row colour" onPick={(highlight) => edit({ highlight })} />
+            <span className={`${label} mt-4`}>{tracker ? "Task" : "Description"} text</span>
+            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Text style">
+              {TEXT_STYLES.map((style) => (
+                <button
+                  key={style}
+                  type="button"
+                  role="radio"
+                  aria-checked={draft.text === style}
+                  onClick={() => edit({ text: style })}
+                  className={`min-h-10 rounded-lg border border-line px-3 text-sm transition-colors hover:bg-raised aria-checked:border-accent aria-checked:bg-accent-soft ${
+                    style === "normal" ? "" : `tx-${style}`
+                  }`}
+                >
+                  {TEXT_STYLE_LABEL[style]}
+                </button>
+              ))}
             </div>
+            <p className="mt-3 text-xs text-muted">
+              To colour one cell, use the <PaintBucket className="inline h-3 w-3" aria-label="paint bucket" /> beside it. To bold
+              words, select them and press <Bold className="inline h-3 w-3" aria-label="Bold" />.
+            </p>
           </div>
+        </details>
+
+        {!isNew && comments && commentActions && (
+          <details className="group rounded-xl border border-line" open={openComments > 0 || focusCell !== null}>
+            <summary className="flex min-h-11 list-none items-center gap-2 px-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+              <MessageSquare className="h-4 w-4 text-muted" aria-hidden />
+              Comments
+              {openComments > 0 ? (
+                <span className="rounded-full bg-warn-soft px-2 text-xs text-warn">{openComments} open</span>
+              ) : (
+                comments.length > 0 && <span className="text-xs font-normal text-muted">{comments.length} resolved</span>
+              )}
+              <ChevronDown className="ml-auto h-4 w-4 text-muted transition-transform group-open:rotate-180" aria-hidden />
+            </summary>
+            <div className="border-t border-line">
+              <RowComments rowId={row.id} layout={layout} comments={comments} initialTarget={focusCell} actions={commentActions} bare />
+            </div>
+          </details>
         )}
       </div>
     </Sheet>

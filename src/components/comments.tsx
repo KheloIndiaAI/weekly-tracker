@@ -130,6 +130,7 @@ function Thread({
   open,
   onOpen,
   onPost,
+  showAdd = true,
 }: {
   comments: Comment[];
   layout: Layout;
@@ -138,6 +139,8 @@ function Thread({
   open: boolean;
   onOpen: (open: boolean) => void;
   onPost: (body: string) => Promise<boolean>;
+  /** Off when the field's own header already has a comment button. */
+  showAdd?: boolean;
 }) {
   const [showResolved, setShowResolved] = useState(false);
   const active = comments.filter((c) => !c.resolvedAt);
@@ -173,7 +176,7 @@ function Thread({
       )}
       {open ? (
         <Composer placeholder={placeholder} autoFocus onPost={onPost} onCancel={() => onOpen(false)} />
-      ) : (
+      ) : !showAdd ? null : (
         <button
           type="button"
           className="no-print inline-flex min-h-8 items-center gap-1.5 rounded-md px-1 text-xs font-semibold text-accent-ink hover:underline"
@@ -233,7 +236,8 @@ export function RowViewer({
   onEdit?: () => void;
   onClose: () => void;
 }) {
-  const [composing, setComposing] = useState<string | null>(focusCell === undefined ? null : (focusCell ?? "row"));
+  // Tapping a cell scrolls to it; the button beside each title opens a comment box.
+  const [composing, setComposing] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const cells = commentCells(layout);
   const tracker = layout === "tracker";
@@ -245,6 +249,17 @@ export function RowViewer({
   }, [focusCell]);
 
   const forTarget = (cell: FillCell | null) => comments.filter((c) => c.cell === cell);
+  // Short cells share a line; long text gets the full width. Status and next step sit side by side.
+  const SHORT: FillCell[] = tracker ? ["owner", "responsibility", "days", "priority", "due"] : [];
+  const PAIR: FillCell[] = ["status", "nextSteps"];
+  const groups: FillCell[][] = [];
+  for (const key of cells) {
+    const kind = SHORT.includes(key) ? "short" : PAIR.includes(key) ? "pair" : "full";
+    const last = groups.at(-1);
+    const lastKind = last && (SHORT.includes(last[0]) ? "short" : PAIR.includes(last[0]) ? "pair" : "full");
+    if (last && kind !== "full" && kind === lastKind) last.push(key);
+    else groups.push([key]);
+  }
   const open = comments.filter((c) => !c.resolvedAt).length;
 
   return (
@@ -275,40 +290,64 @@ export function RowViewer({
         </div>
       }
     >
-      <div ref={rootRef} className="space-y-5">
-        {cells.map((key) => {
-          const value = cellValue(key, row, weekOf);
-          const thread = forTarget(key);
-          const header = LAYOUT_COLUMNS[layout].find((c) => c.key === key)!.header.replace(/\s*\n\s*/g, " ");
-          return (
-            <section key={key} data-cell={key} className="scroll-mt-4">
-              <h3 className={label}>{header}</h3>
-              <div className={`min-h-10 whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-sm leading-relaxed ${fillOf(row, key)}`}>
-                {value ? (
-                  <RichText text={value} className={key === "task" && row.text !== "normal" ? `tx-${row.text}` : ""} />
-                ) : (
-                  <span className="text-muted">—</span>
-                )}
-              </div>
-              <Thread
-                comments={thread}
-                layout={layout}
-                actions={actions}
-                placeholder={`Comment on ${header}…`}
-                open={composing === key}
-                onOpen={(o) => setComposing(o ? key : null)}
-                onPost={async (body) => {
-                  const ok = await actions.onAdd(row.id, key, body);
-                  if (ok) setComposing(null);
-                  return ok;
-                }}
-              />
-            </section>
-          );
-        })}
+      <div ref={rootRef} className="space-y-3">
+        {groups.map((group, i) => (
+          <div key={i} className={group.length > 1 ? `grid gap-3 ${group.length > 2 ? "grid-cols-2 sm:grid-cols-3" : "sm:grid-cols-2"}` : ""}>
+            {group.map((key) => {
+              const value = cellValue(key, row, weekOf);
+              const thread = forTarget(key);
+              const openHere = thread.filter((c) => !c.resolvedAt).length;
+              const header = targetLabel(layout, key);
+              return (
+                <section key={key} data-cell={key} className="min-w-0 scroll-mt-4">
+                  <div className="mb-1 flex min-h-7 items-center gap-1">
+                    <h3 className={`${label} mb-0 flex-1 truncate`} title={header}>
+                      {header}
+                    </h3>
+                    <button
+                      type="button"
+                      className={`no-print inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-semibold transition-colors ${
+                        openHere ? "bg-warn-soft text-warn" : "text-muted hover:bg-raised hover:text-ink"
+                      }`}
+                      title={`Comment on ${header}`}
+                      aria-label={`Comment on ${header}${openHere ? ` (${openHere} open)` : ""}`}
+                      onClick={() => setComposing(key)}
+                    >
+                      <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />
+                      {openHere > 0 && openHere}
+                    </button>
+                  </div>
+                  <div className={`min-h-9 whitespace-pre-wrap break-words rounded-lg px-3 py-1.5 text-sm leading-relaxed ${fillOf(row, key)}`}>
+                    {value ? (
+                      <RichText text={value} className={key === "task" && row.text !== "normal" ? `tx-${row.text}` : ""} />
+                    ) : (
+                      <span className="text-muted">—</span>
+                    )}
+                  </div>
+                  {(thread.length > 0 || composing === key) && (
+                    <Thread
+                      comments={thread}
+                      layout={layout}
+                      actions={actions}
+                      placeholder={`Comment on ${header}…`}
+                      open={composing === key}
+                      onOpen={(o) => setComposing(o ? key : null)}
+                      showAdd={false}
+                      onPost={async (body) => {
+                        const ok = await actions.onAdd(row.id, key, body);
+                        if (ok) setComposing(null);
+                        return ok;
+                      }}
+                    />
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        ))}
 
         <section data-cell="row" className="scroll-mt-4 rounded-xl border border-line p-3">
-          <h3 className={`${label} flex items-center gap-1.5`}>
+          <h3 className={`${label} mb-0 flex items-center gap-1.5`}>
             <MessageSquare className="h-3.5 w-3.5" aria-hidden /> Comments on the whole row
           </h3>
           <Thread
@@ -333,12 +372,15 @@ export function RowComments({
   comments,
   initialTarget,
   actions,
+  bare = false,
 }: {
   rowId: string;
   layout: Layout;
   comments: Comment[];
   initialTarget: FillCell | null;
   actions: CommentActions;
+  /** Inside a container that already has a border and heading. */
+  bare?: boolean;
 }) {
   const [target, setTarget] = useState<FillCell | "row">(initialTarget ?? "row");
   const [showResolved, setShowResolved] = useState(false);
@@ -346,11 +388,13 @@ export function RowComments({
   const resolved = comments.filter((c) => c.resolvedAt);
 
   return (
-    <section className="rounded-xl border border-line p-3" aria-label="Comments">
-      <h3 className={`${label} flex items-center gap-1.5`}>
-        <MessageSquare className="h-3.5 w-3.5" aria-hidden /> Comments
-        {active.length > 0 && <span className="rounded-full bg-warn-soft px-1.5 text-warn">{active.length} open</span>}
-      </h3>
+    <section className={bare ? "p-3" : "rounded-xl border border-line p-3"} aria-label="Comments">
+      {!bare && (
+        <h3 className={`${label} flex items-center gap-1.5`}>
+          <MessageSquare className="h-3.5 w-3.5" aria-hidden /> Comments
+          {active.length > 0 && <span className="rounded-full bg-warn-soft px-1.5 text-warn">{active.length} open</span>}
+        </h3>
+      )}
       {active.length > 0 && (
         <ul className="mb-3 space-y-3">
           {active.map((c) => (

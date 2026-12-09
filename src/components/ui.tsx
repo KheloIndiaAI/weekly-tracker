@@ -66,11 +66,14 @@ export function Sheet({
   subtitle,
   onClose,
   canClose = () => true,
+  toolbar,
   footer,
   children,
 }: {
   title: string;
   subtitle?: ReactNode;
+  /** A row of actions under the title, kept in view while the panel scrolls. */
+  toolbar?: ReactNode;
   onClose: () => void;
   canClose?: () => boolean;
   footer?: ReactNode;
@@ -114,6 +117,7 @@ export function Sheet({
               <X className="h-5 w-5" />
             </button>
           </div>
+          {toolbar && <div className="-mx-1 mt-2">{toolbar}</div>}
         </div>
         <div className="flex-1 px-4 py-4 sm:px-6">{children}</div>
         {footer && (

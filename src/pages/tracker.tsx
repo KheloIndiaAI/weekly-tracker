@@ -676,7 +676,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
       ) : (
         <>
           <div className="no-print mb-3 flex flex-wrap items-center gap-2">
-            <div className="relative min-w-0 flex-1 basis-56">
+            <div className="relative min-w-0 flex-1 basis-40 sm:basis-64 lg:max-w-sm">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
               <input
                 id="sheet-search"
@@ -697,21 +697,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
                 </button>
               )}
             </div>
-            <Segmented
-              label="View"
-              value={mode}
-              onChange={(value) => {
-                setView(value);
-                localStorage.setItem(VIEW_KEY, value);
-              }}
-              options={[
-                { value: "sheet", label: <><SheetIcon className="h-4 w-4" aria-hidden /> Sheet</>, title: "Spreadsheet view" },
-                { value: "cards", label: <><LayoutGrid className="h-4 w-4" aria-hidden /> Cards</>, title: "Card view, best on phones" },
-              ]}
-            />
-          </div>
-
-          <div className="no-print no-scrollbar -mx-3 mb-3 flex gap-1.5 overflow-x-auto px-3 sm:mx-0 sm:flex-wrap sm:px-0" role="group" aria-label="Filter rows">
+            <div className="no-scrollbar -mx-3 flex min-w-0 gap-1.5 overflow-x-auto px-3 max-sm:order-last max-sm:basis-[calc(100%+1.5rem)] sm:mx-0 sm:flex-1 sm:px-0" role="group" aria-label="Filter rows">
             {chips.map((chip) => (
               <button
                 key={chip.key}
@@ -726,11 +712,19 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
                 </span>
               </button>
             ))}
-            {tracker && (
-              <span className="ml-auto hidden shrink-0 items-center self-center text-xs text-muted sm:inline-flex">
-                Week date {formatSheetDate(week.weekOf)} · counts are open tasks
-              </span>
-            )}
+            </div>
+            <Segmented
+              label="Layout"
+              value={mode}
+              onChange={(value) => {
+                setView(value);
+                localStorage.setItem(VIEW_KEY, value);
+              }}
+              options={[
+                { value: "sheet", label: <><SheetIcon className="h-4 w-4" aria-hidden /> Sheet</>, title: "Spreadsheet view" },
+                { value: "cards", label: <><LayoutGrid className="h-4 w-4" aria-hidden /> Cards</>, title: "Card view, best on phones" },
+              ]}
+            />
           </div>
 
           {filtered && (

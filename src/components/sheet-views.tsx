@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CalendarClock, MessageSquare, Pencil, Plus } from "lucide-react";
 import { cellKey, type CommentIndex } from "@/lib/comments";
 import { formatDay, formatSheetDate } from "@/lib/dates";
@@ -145,7 +145,20 @@ export function SheetTable(props: ViewProps) {
     if (h && ref.current) ref.current.style.setProperty("--head-h", `${Math.round(h) - 1}px`);
   });
 
-  const minWidth = columns.reduce((sum, c) => sum + c.width, 0);
+  // Columns share the page width in the sheet's own proportions. While the sheet fits, the page itself scrolls
+  // and the header row stays pinned under the top bar; only a narrower window gets a scroll box of its own.
+  const total = columns.reduce((sum, c) => sum + c.width, 0);
+  const minWidth = Math.round(total * 0.72);
+  const [fits, setFits] = useState(true);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const check = () => setFits(el.clientWidth >= minWidth);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [minWidth]);
   const openOnKey = (rowId: string) => (event: React.KeyboardEvent) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -154,11 +167,11 @@ export function SheetTable(props: ViewProps) {
   };
 
   return (
-    <div ref={ref} className="sheet-scroll overflow-auto rounded-xl border border-line bg-surface shadow-sm">
+    <div ref={ref} className={`sheet-scroll ${fits ? "fit" : "scroll"} rounded-xl border border-line bg-surface shadow-sm`}>
       <table className={`sheet-table ${layout} w-full table-fixed`} style={{ minWidth }}>
         <colgroup>
           {columns.map((c) => (
-            <col key={c.key} style={{ width: c.width }} />
+            <col key={c.key} style={{ width: `${((c.width / total) * 100).toFixed(2)}%` }} />
           ))}
         </colgroup>
         <thead ref={headRef}>
