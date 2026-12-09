@@ -31,6 +31,10 @@ npm run check        # type-check and tests
 
 ## Deploy
 
+Every push to `main` deploys automatically through GitHub Actions (`.github/workflows/deploy.yml`): tests, build, `wrangler deploy`. It uses two repository secrets: `CLOUDFLARE_API_TOKEN` (a token that can deploy only this Worker) and `CLOUDFLARE_ACCOUNT_ID`.
+
+Database schema changes are applied by hand (`npm run db:migrate:remote`) before pushing code that needs them. First-time setup:
+
 ```sh
 npx wrangler secret put APP_PASSWORD
 npx wrangler secret put SESSION_SECRET
