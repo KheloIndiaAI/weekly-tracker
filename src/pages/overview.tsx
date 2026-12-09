@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, ArrowRight, CircleCheckBig, ListChecks, MessageSquare, Siren } from "lucide-react";
-import { RichText } from "@/components/sheet-views";
 import { useToast } from "@/components/toast";
-import { card, Empty, PmuBadge, PriorityChip } from "@/components/ui";
+import { card, PmuBadge } from "@/components/ui";
 import { api } from "@/lib/api";
-import { formatDay, formatSheetDate, relativeTime, todayISO, weekRange } from "@/lib/dates";
+import { formatDay, relativeTime, todayISO, weekRange } from "@/lib/dates";
 import { navigate } from "@/lib/router";
-import { dueDateOf, dueTone, isDone, serials, weekStats, type Week } from "@/lib/sheet";
+import { weekStats, type Week } from "@/lib/sheet";
 import { PMUS, type PmuId } from "@/lib/users";
 
 interface Entry {
@@ -42,18 +41,6 @@ export function OverviewPage() {
       });
   }, [fail]);
 
-  const attention = useMemo(() => {
-    if (!entries) return [];
-    return entries.flatMap(({ pmu, latest }) => {
-      if (!latest) return [];
-      const numbers = serials(latest.sections);
-      return latest.sections.flatMap((section) =>
-        section.rows
-          .filter((row) => !isDone(row) && (dueTone(row, latest.weekOf, today) === "overdue" || (row.priority === "Critical" && dueTone(row, latest.weekOf, today) === "soon")))
-          .map((row) => ({ pmu, row, section: section.component, weekOf: latest.weekOf, serial: numbers.get(row.id) }))
-      );
-    });
-  }, [entries, today]);
 
   if (!entries) {
     return (
@@ -150,51 +137,6 @@ export function OverviewPage() {
         })}
       </div>
 
-      <section className="mt-8">
-        <h2 className="mb-3 flex items-center gap-2 text-lg font-semibold">
-          <AlertTriangle className="h-5 w-5 text-warn" aria-hidden /> Needs attention
-        </h2>
-        {attention.length === 0 ? (
-          <Empty title="Nothing overdue">
-            <p>Overdue tasks, and critical ones due within three days, appear here.</p>
-          </Empty>
-        ) : (
-          <ul className={`${card} divide-y divide-line overflow-hidden`}>
-            {attention.map(({ pmu, row, section, weekOf, serial }) => {
-              const due = dueDateOf(row, weekOf)!;
-              const overdue = dueTone(row, weekOf, today) === "overdue";
-              return (
-                <li key={`${pmu}-${row.id}`}>
-                  <button
-                    type="button"
-                    className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-raised"
-                    onClick={() => navigate(`/${pmu}?week=${weekOf}`)}
-                  >
-                    <PmuBadge pmu={pmu} size="sm" />
-                    <span className="min-w-0 flex-1">
-                      <span className="line-clamp-2 text-sm font-medium">
-                        <span className="text-muted">#{serial} </span>
-                        <RichText text={row.task} />
-                      </span>
-                      <span className="mt-0.5 block truncate text-xs text-muted">
-                        {section}
-                        {row.responsibility ? ` · ${row.responsibility}` : ""}
-                      </span>
-                    </span>
-                    <span className="flex shrink-0 flex-col items-end gap-1">
-                      <PriorityChip priority={row.priority} />
-                      <span className={`text-xs font-semibold ${overdue ? "text-danger" : "text-warn"}`}>
-                        {overdue ? "Overdue · " : "Due "}
-                        {formatSheetDate(due)}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
     </div>
   );
 }
