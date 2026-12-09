@@ -1,0 +1,41 @@
+# Weekly Tracker
+
+A weekly priority tracker for three PMUs — **SGM**, **NSDF** and **Khelo India** — that looks and prints like their Excel sheets and edits like a doc.
+
+- **Khelo India** uses the action-tracker layout: components as merged cells, priority colours, expected completion worked out from the week date (`week date + days − 1`, as in the Excel formula).
+- **SGM** and **NSDF** use the priority-activity-list layout: group bands across the sheet, a component per row, status and next step.
+- Tap a row to edit it in a side panel (desktop) or bottom sheet (phone). Changes save as you go, with undo for deletes.
+- Formatting: whole-row colour, single-cell colour, bold words, and red/blue/bold task text — all kept on Excel import and export.
+- Each week is its own sheet. Start a new week by carrying rows over (optionally leaving out finished ones).
+- Import `.xlsx`, download `.xlsx`, or print / save as PDF (A4 landscape).
+
+## Users
+
+One super admin sees all three PMUs and an overview; each PMU login sees only its own PMU. Login IDs are defined in `src/lib/users.ts`. All logins share one password, held as a Cloudflare secret — never in this repository.
+
+## Stack
+
+Cloudflare Worker (`worker/index.ts`) for `/api/*` and sign-in, D1 for the sheets (one row per PMU per week), and a Vite + React app served as static assets by the same Worker.
+
+## Develop
+
+```sh
+npm install
+# .dev.vars (not committed):
+#   APP_PASSWORD=...
+#   SESSION_SECRET=<64 random hex characters>
+npm run db:migrate:local
+npm run dev          # Vite on :5173, Worker + local D1 on :8787
+npm run check        # type-check and tests
+```
+
+## Deploy
+
+```sh
+npx wrangler secret put APP_PASSWORD
+npx wrangler secret put SESSION_SECRET
+npm run db:migrate:remote
+npm run deploy
+```
+
+The PMUs' sheets are not in this repository (it is public). Bring them in through **More → Import from Excel** in the app.

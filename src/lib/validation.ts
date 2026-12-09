@@ -1,0 +1,58 @@
+import { z } from "zod";
+import { isRealDate } from "./dates";
+import { FILL_CELLS, HIGHLIGHTS, PRIORITIES, TEXT_STYLES } from "./sheet";
+
+const id = z.string().min(1).max(64);
+const text = (max: number) => z.string().max(max);
+const isoDate = z.string().refine(isRealDate, "must be a date like 2026-11-20");
+const index = z.number().int().min(0).max(10_000);
+
+const rowFields = {
+  component: text(300),
+  task: text(4000),
+  owner: text(500),
+  responsibility: text(1000),
+  days: z.number().int().min(-3650).max(3650).nullable(),
+  priority: z.enum(PRIORITIES).nullable(),
+  dueDate: isoDate.nullable(),
+  status: text(8000),
+  nextSteps: text(8000),
+  highlight: z.enum(HIGHLIGHTS),
+  fills: z.partialRecord(z.enum(FILL_CELLS), z.enum(HIGHLIGHTS)),
+  text: z.enum(TEXT_STYLES),
+};
+
+export const rowSchema = z.object({ id, ...rowFields });
+const sectionSchema = z.object({ id, component: text(300), rows: z.array(rowSchema).max(1000) });
+export const sectionsSchema = z.array(sectionSchema).max(200);
+
+export const opSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("addRow"), sectionId: id, index, row: rowSchema }),
+  z.object({ type: z.literal("updateRow"), rowId: id, patch: z.object(rowFields).partial() }),
+  z.object({ type: z.literal("deleteRow"), rowId: id }),
+  z.object({ type: z.literal("moveRow"), rowId: id, sectionId: id, index }),
+  z.object({ type: z.literal("addSection"), index, section: sectionSchema }),
+  z.object({ type: z.literal("updateSection"), sectionId: id, component: text(300) }),
+  z.object({ type: z.literal("deleteSection"), sectionId: id }),
+  z.object({ type: z.literal("moveSection"), sectionId: id, index }),
+]);
+
+export const patchWeekSchema = z.object({ ops: z.array(opSchema).min(1).max(200) });
+
+export const createWeekSchema = z.object({
+  weekOf: isoDate,
+  /** Copy the tasks of this earlier week. */
+  copyFrom: isoDate.nullable().optional(),
+  dropDone: z.boolean().optional(),
+  /** Tasks read from an Excel file. */
+  sections: sectionsSchema.optional(),
+  /** Overwrite the week if it already exists (used by import). */
+  replace: z.boolean().optional(),
+});
+
+export const loginSchema = z.object({ user: z.string().max(100), password: z.string().max(200) });
+
+export function formatZodError(error: z.ZodError): string {
+  const issue = error.issues[0];
+  return issue ? `${issue.path.join(".") || "request"}: ${issue.message}` : "Invalid request";
+}

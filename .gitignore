@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.env*
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+
+# The PMUs' own sheets stay out of the repo: it is public. Load them through the app's Import.
+*.xlsx
+*.pdf
+seed/
+.claude/settings.local.json

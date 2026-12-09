@@ -1,0 +1,419 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+
+:root {
+  color-scheme: light;
+  --c-page: #f4f5f9;
+  --c-surface: #ffffff;
+  --c-raised: #eff1f6;
+  --c-line: #dfe2ea;
+  --c-line-strong: #8a90a5;
+  --c-grid: #c9ced9;
+  --c-ink: #171923;
+  --c-muted: #565d73;
+  --c-accent: #4f46e5;
+  --c-accent-hover: #4338ca;
+  --c-accent-soft: #ecebff;
+  --c-accent-ink: #4338ca;
+  --c-on-accent: #ffffff;
+  --c-danger: #b91c1c;
+  --c-danger-soft: #fdecec;
+  --c-warn: #9a4b06;
+  --c-warn-soft: #fdf0dc;
+  --c-info: #1d4ed8;
+  --c-info-soft: #e6efff;
+  --c-good: #15703a;
+  --c-good-soft: #e3f5ea;
+
+  /* The PMU sheets' own colours. */
+  --c-head: #595959;
+  --c-on-head: #ffffff;
+  --c-head-activity: #6b6f7a;
+  --c-band: #e4e6ec;
+  --c-component: #f5f6f9;
+  --pr-critical: #f4cccc;
+  --pr-critical-ink: #8f1d1d;
+  --pr-high: #fce5cd;
+  --pr-high-ink: #8a4210;
+  --pr-medium: #fff2cc;
+  --pr-medium-ink: #6e5600;
+  --pr-low: #eeeeee;
+  --pr-low-ink: #4b4f5c;
+  --hl-green: #e2efda;
+  --hl-yellow: #fff4cc;
+  --hl-orange: #fce4d6;
+  --hl-red: #f8dada;
+  --hl-blue: #ddebf7;
+  --hl-purple: #ece2f7;
+  --hl-grey: #ededed;
+  --tx-red: #c00000;
+  --tx-blue: #1f4e79;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --c-page: #111219;
+  --c-surface: #1a1c26;
+  --c-raised: #252835;
+  --c-line: #313546;
+  --c-line-strong: #767d97;
+  --c-grid: #3a3f52;
+  --c-ink: #eef0f7;
+  --c-muted: #a9afc4;
+  --c-accent: #8b85ff;
+  --c-accent-hover: #a09bff;
+  --c-accent-soft: #2b2a52;
+  --c-accent-ink: #bcb8ff;
+  --c-on-accent: #111219;
+  --c-danger: #ff9a9a;
+  --c-danger-soft: #43202a;
+  --c-warn: #fbc46d;
+  --c-warn-soft: #3f2f1a;
+  --c-info: #93bbff;
+  --c-info-soft: #1f2f52;
+  --c-good: #7bdca0;
+  --c-good-soft: #1b3a2a;
+
+  --c-head: #2e3140;
+  --c-on-head: #eef0f7;
+  --c-head-activity: #343849;
+  --c-band: #262938;
+  --c-component: #1f212c;
+  --pr-critical: #4a2228;
+  --pr-critical-ink: #ffb4b4;
+  --pr-high: #47301c;
+  --pr-high-ink: #ffc98f;
+  --pr-medium: #433b17;
+  --pr-medium-ink: #f5dc7a;
+  --pr-low: #2c2f3c;
+  --pr-low-ink: #c3c8d8;
+  --hl-green: #1c3526;
+  --hl-yellow: #38331a;
+  --hl-orange: #3d2a1c;
+  --hl-red: #3d2026;
+  --hl-blue: #1b2c45;
+  --hl-purple: #2e2342;
+  --hl-grey: #2a2c36;
+  --tx-red: #ff8f8f;
+  --tx-blue: #8fc2ff;
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-page: var(--c-page);
+  --color-surface: var(--c-surface);
+  --color-raised: var(--c-raised);
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-grid: var(--c-grid);
+  --color-ink: var(--c-ink);
+  --color-muted: var(--c-muted);
+  --color-accent: var(--c-accent);
+  --color-accent-hover: var(--c-accent-hover);
+  --color-accent-soft: var(--c-accent-soft);
+  --color-accent-ink: var(--c-accent-ink);
+  --color-on-accent: var(--c-on-accent);
+  --color-danger: var(--c-danger);
+  --color-danger-soft: var(--c-danger-soft);
+  --color-warn: var(--c-warn);
+  --color-warn-soft: var(--c-warn-soft);
+  --color-info: var(--c-info);
+  --color-info-soft: var(--c-info-soft);
+  --color-good: var(--c-good);
+  --color-good-soft: var(--c-good-soft);
+  --color-head: var(--c-head);
+  --color-on-head: var(--c-on-head);
+  --color-band: var(--c-band);
+  --color-component: var(--c-component);
+}
+
+body {
+  background: var(--c-page);
+  color: var(--c-ink);
+  font-family: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+
+button:not(:disabled),
+select,
+summary {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+}
+
+::placeholder {
+  color: var(--c-muted);
+  opacity: 1;
+}
+
+/* iOS Safari zooms in on focus when a field's text is under 16px. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
+/* ---------- Priority, fill and text colours ---------- */
+
+.pr-Critical { background: var(--pr-critical); color: var(--pr-critical-ink); }
+.pr-High { background: var(--pr-high); color: var(--pr-high-ink); }
+.pr-Medium { background: var(--pr-medium); color: var(--pr-medium-ink); }
+.pr-Low { background: var(--pr-low); color: var(--pr-low-ink); }
+
+.hl-green { background: var(--hl-green); }
+.hl-yellow { background: var(--hl-yellow); }
+.hl-orange { background: var(--hl-orange); }
+.hl-red { background: var(--hl-red); }
+.hl-blue { background: var(--hl-blue); }
+.hl-purple { background: var(--hl-purple); }
+.hl-grey { background: var(--hl-grey); }
+
+.tx-bold { font-weight: 600; }
+.tx-red { font-weight: 600; color: var(--tx-red); }
+.tx-blue { font-weight: 600; color: var(--tx-blue); }
+
+.rich strong { font-weight: 700; }
+
+/* ---------- The sheet (table view) ---------- */
+
+.sheet-scroll {
+  max-height: calc(100dvh - 13.5rem);
+  overscroll-behavior: contain;
+}
+
+.sheet-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.sheet-table th,
+.sheet-table td {
+  border-right: 1px solid var(--c-grid);
+  border-bottom: 1px solid var(--c-grid);
+}
+.sheet-table tr > :first-child {
+  border-left: 1px solid var(--c-grid);
+}
+.sheet-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--c-head);
+  color: var(--c-on-head);
+  border-color: color-mix(in srgb, var(--c-on-head) 22%, var(--c-head));
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+  vertical-align: middle;
+  padding: 8px 6px;
+  white-space: pre-line;
+}
+.sheet-table.activity thead th {
+  background: var(--c-head-activity);
+}
+.sheet-table td {
+  padding: 7px 8px;
+  vertical-align: middle;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sheet-table.activity td.cell {
+  vertical-align: top;
+}
+.sheet-table td.band {
+  background: var(--c-band);
+  font-weight: 700;
+  text-align: center;
+  padding: 6px 8px;
+  position: sticky;
+  top: var(--head-h, 44px);
+  z-index: 2;
+}
+.sheet-table tbody tr.task-row {
+  cursor: pointer;
+}
+.sheet-table tbody tr.task-row:hover > td.cell,
+.sheet-table tbody tr.task-row:focus-visible > td.cell {
+  box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--c-accent) 7%, transparent);
+}
+.sheet-table tbody tr.task-row:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: -2px;
+}
+.flash {
+  animation: flash 1.6s ease-out;
+}
+.sheet-table tr.flash > td.cell {
+  animation: flash 1.6s ease-out;
+}
+
+@keyframes flash {
+  from {
+    box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--c-accent) 24%, transparent);
+  }
+}
+
+/* ---------- Sheets (side panel / bottom sheet) ---------- */
+
+dialog.sheet {
+  margin: auto 0 0;
+  width: 100%;
+  max-width: none;
+  max-height: 94dvh;
+  border-radius: 20px 20px 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--c-surface);
+  color: var(--c-ink);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+dialog.sheet::backdrop {
+  background: rgb(10 11 18 / 0.5);
+}
+dialog.sheet[open] {
+  animation: sheet-up 220ms ease-out;
+}
+@media (min-width: 768px) {
+  dialog.sheet {
+    margin: 0 0 0 auto;
+    width: 580px;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+    border-left: 1px solid var(--c-line);
+  }
+  dialog.sheet[open] {
+    animation-name: sheet-in;
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(40px);
+    opacity: 0;
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateX(40px);
+    opacity: 0;
+  }
+}
+@keyframes rise {
+  from {
+    transform: translateY(6px);
+    opacity: 0;
+  }
+}
+.animate-rise {
+  animation: rise 180ms ease-out;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.print-only {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  *::backdrop {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .screen-cards {
+    display: none !important;
+  }
+  .screen-sheet {
+    display: block !important;
+  }
+  :root,
+  :root[data-theme="dark"] {
+    color-scheme: light;
+    --c-page: #fff;
+    --c-surface: #fff;
+    --c-ink: #000;
+    --c-muted: #333;
+    --c-grid: #7f7f7f;
+    --c-head: #595959;
+    --c-head-activity: #747474;
+    --c-on-head: #fff;
+    --c-band: #d0d0d0;
+    --c-component: #fff;
+    --pr-critical: #f4cccc;
+    --pr-critical-ink: #000;
+    --pr-high: #fce5cd;
+    --pr-high-ink: #000;
+    --pr-medium: #fff2cc;
+    --pr-medium-ink: #000;
+    --pr-low: #fff;
+    --pr-low-ink: #000;
+    --hl-green: #e2efda;
+    --hl-yellow: #fff2cc;
+    --hl-orange: #fce4d6;
+    --hl-red: #f4cccc;
+    --hl-blue: #ddebf7;
+    --hl-purple: #e9ddf5;
+    --hl-grey: #ededed;
+    --tx-red: #c00000;
+    --tx-blue: #1f4e79;
+  }
+  body {
+    background: #fff;
+  }
+  .sheet-scroll {
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+  .sheet-table {
+    font-size: 8.5pt;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  .sheet-table thead th,
+  .sheet-table td.band {
+    position: static;
+  }
+  .sheet-table tr {
+    break-inside: avoid;
+  }
+  * {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}

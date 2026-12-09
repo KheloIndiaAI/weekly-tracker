@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Cloudflare hosting: https://weekly-tracker.<account>.workers.dev
+  // worker/index.ts answers every /api/* call: sign-in, sessions, and the PMU sheets kept in D1.
+  // Everything else is the app's built files (dist/, from npm run build), served as static assets.
+  "name": "weekly-tracker",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  // One row per PMU per week. Schema: migrations/. Apply with npm run db:migrate:remote
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "weekly-tracker",
+      "database_id": "bba550a3-098e-4eb4-b743-0c94ccf12e6c",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Sign-in attempts per network address, per 60 seconds, checked before the password.
+  "ratelimits": [{ "name": "RL_AUTH", "namespace_id": "2036201", "simple": { "limit": 10, "period": 60 } }],
+  // APP_PASSWORD and SESSION_SECRET are secrets (npx wrangler secret put NAME), never in this file.
+  "observability": { "enabled": true }
+}

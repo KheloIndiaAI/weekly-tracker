@@ -1,0 +1,330 @@
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
+import { CalendarClock, Pencil, Plus } from "lucide-react";
+import { formatDay, formatSheetDate } from "@/lib/dates";
+import { toRuns } from "@/lib/richtext";
+import {
+  dueDateOf,
+  dueTone,
+  LAYOUT_COLUMNS,
+  SECTION_NAME,
+  type ColumnKey,
+  type DueTone,
+  type FillCell,
+  type Row,
+  type Section,
+} from "@/lib/sheet";
+import type { Layout } from "@/lib/users";
+import { PriorityChip } from "./ui";
+
+export interface ViewProps {
+  layout: Layout;
+  weekOf: string;
+  today: string;
+  sections: Section[];
+  serial: Map<string, number>;
+  filtered: boolean;
+  flashId: string | null;
+  onOpenRow: (rowId: string) => void;
+  onOpenSection: (sectionId: string) => void;
+  onAddRow: (sectionId: string) => void;
+}
+
+export function RichText({ text, className = "" }: { text: string; className?: string }) {
+  if (!text) return null;
+  return (
+    <span className={`rich ${className}`}>
+      {toRuns(text).map((run, i) => (run.bold ? <strong key={i}>{run.text}</strong> : <Fragment key={i}>{run.text}</Fragment>))}
+    </span>
+  );
+}
+
+function fillClass(row: Row, key: FillCell): string {
+  const fill = row.fills[key] ?? (row.highlight !== "none" ? row.highlight : null);
+  if (fill && fill !== "none") return `hl-${fill}`;
+  if (key === "priority" && row.priority) return `pr-${row.priority}`;
+  return "";
+}
+
+const DUE_TEXT: Record<DueTone, string> = {
+  overdue: "font-semibold text-danger",
+  soon: "font-semibold text-warn",
+  later: "",
+  done: "text-muted line-through decoration-1",
+  none: "",
+};
+
+function DueLabel({ row, weekOf, today, short = false }: { row: Row; weekOf: string; today: string; short?: boolean }) {
+  const due = dueDateOf(row, weekOf);
+  if (!due) return null;
+  const tone = dueTone(row, weekOf, today);
+  return (
+    <span className={DUE_TEXT[tone]}>
+      {short ? formatDay(due, true) : formatSheetDate(due)}
+      {tone === "overdue" && <span className="block text-[11px] font-semibold uppercase tracking-wide">Overdue</span>}
+    </span>
+  );
+}
+
+function cellContent(key: ColumnKey, row: Row, props: ViewProps): ReactNode {
+  switch (key) {
+    case "sno":
+      return props.serial.get(row.id);
+    case "days":
+      return row.days;
+    case "priority":
+      return row.priority;
+    case "due":
+      return <DueLabel row={row} weekOf={props.weekOf} today={props.today} />;
+    case "task":
+      return <RichText text={row.task} className={row.text === "normal" ? "" : `tx-${row.text}`} />;
+    case "component":
+      return <RichText text={row.component} className="font-semibold" />;
+    case "section":
+      return null;
+    default:
+      return <RichText text={row[key]} />;
+  }
+}
+
+function SectionTools({ section, props, align = "center" }: { section: Section; props: ViewProps; align?: "center" | "end" }) {
+  const noun = SECTION_NAME[props.layout].toLowerCase();
+  return (
+    <span className={`no-print inline-flex gap-1 ${align === "center" ? "justify-center" : ""}`}>
+      <button
+        type="button"
+        className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted hover:bg-surface hover:text-ink"
+        onClick={(event) => {
+          event.stopPropagation();
+          props.onAddRow(section.id);
+        }}
+        aria-label={`Add a row to ${section.component}`}
+        title="Add a row"
+      >
+        <Plus className="h-3.5 w-3.5" aria-hidden /> Add
+      </button>
+      <button
+        type="button"
+        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-surface hover:text-ink"
+        onClick={(event) => {
+          event.stopPropagation();
+          props.onOpenSection(section.id);
+        }}
+        aria-label={`Edit ${noun} ${section.component}`}
+        title={`Edit ${noun}`}
+      >
+        <Pencil className="h-3.5 w-3.5" aria-hidden />
+      </button>
+    </span>
+  );
+}
+
+function useFlashScroll(flashId: string | null, root: HTMLElement | null) {
+  useLayoutEffect(() => {
+    if (!flashId || !root) return;
+    const el = root.querySelector<HTMLElement>(`[data-row="${flashId}"]`);
+    el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [flashId, root]);
+}
+
+export function SheetTable(props: ViewProps) {
+  const { layout, sections } = props;
+  const columns = LAYOUT_COLUMNS[layout];
+  const ref = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLTableSectionElement>(null);
+  useFlashScroll(props.flashId, ref.current);
+
+  // Group bands stick just under the header row, whatever height it wraps to.
+  useLayoutEffect(() => {
+    const h = headRef.current?.getBoundingClientRect().height;
+    if (h && ref.current) ref.current.style.setProperty("--head-h", `${Math.round(h) - 1}px`);
+  });
+
+  const minWidth = columns.reduce((sum, c) => sum + c.width, 0);
+  const openOnKey = (rowId: string) => (event: React.KeyboardEvent) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      props.onOpenRow(rowId);
+    }
+  };
+
+  return (
+    <div ref={ref} className="sheet-scroll overflow-auto rounded-xl border border-line bg-surface shadow-sm">
+      <table className={`sheet-table ${layout} w-full table-fixed`} style={{ minWidth }}>
+        <colgroup>
+          {columns.map((c) => (
+            <col key={c.key} style={{ width: c.width }} />
+          ))}
+        </colgroup>
+        <thead ref={headRef}>
+          <tr>
+            {columns.map((c) => (
+              <th key={c.key} scope="col">
+                {c.header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {sections.map((section) => (
+            <Fragment key={section.id}>
+              {layout === "activity" && (
+                <tr>
+                  <td colSpan={columns.length} className="band">
+                    <span className="inline-flex items-center gap-3">
+                      <RichText text={section.component} />
+                      <SectionTools section={section} props={props} />
+                    </span>
+                  </td>
+                </tr>
+              )}
+              {section.rows.length === 0 && (
+                <tr>
+                  {layout === "tracker" && (
+                    <td className="bg-component text-center font-semibold" colSpan={2}>
+                      {section.component}
+                      <div className="mt-1">
+                        <SectionTools section={section} props={props} />
+                      </div>
+                    </td>
+                  )}
+                  <td colSpan={layout === "tracker" ? columns.length - 2 : columns.length} className="text-center text-sm text-muted">
+                    {props.filtered ? "No matching rows." : "No rows yet."}{" "}
+                    {!props.filtered && (
+                      <button type="button" className="no-print font-semibold text-accent-ink underline" onClick={() => props.onAddRow(section.id)}>
+                        Add one
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              )}
+              {section.rows.map((row, i) => (
+                <tr
+                  key={row.id}
+                  data-row={row.id}
+                  className={`task-row ${props.flashId === row.id ? "flash" : ""}`}
+                  tabIndex={0}
+                  onClick={() => props.onOpenRow(row.id)}
+                  onKeyDown={openOnKey(row.id)}
+                >
+                  {columns.map((c) => {
+                    if (c.key === "section") {
+                      return i === 0 ? (
+                        <td
+                          key={c.key}
+                          rowSpan={section.rows.length}
+                          className="bg-component text-center font-semibold"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            props.onOpenSection(section.id);
+                          }}
+                        >
+                          <RichText text={section.component} />
+                          <div className="mt-2">
+                            <SectionTools section={section} props={props} />
+                          </div>
+                        </td>
+                      ) : null;
+                    }
+                    return (
+                      <td
+                        key={c.key}
+                        className={`cell ${c.center ? "text-center" : ""} ${c.key === "sno" ? "text-muted" : fillClass(row, c.key as FillCell)}`}
+                      >
+                        {cellContent(c.key, row, props)}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function CardBlock({ title, text, fill }: { title: string; text: string; fill: string }) {
+  if (!text) return null;
+  return (
+    <div className={`rounded-lg px-2.5 py-2 ${fill || "bg-raised/70"}`}>
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{title}</p>
+      <p className="mt-0.5 whitespace-pre-wrap text-sm leading-relaxed">
+        <RichText text={text} />
+      </p>
+    </div>
+  );
+}
+
+export function SheetCards(props: ViewProps) {
+  const { layout, sections } = props;
+  const ref = useRef<HTMLDivElement>(null);
+  useFlashScroll(props.flashId, ref.current);
+  const tracker = layout === "tracker";
+
+  return (
+    <div ref={ref} className="space-y-5">
+      {sections.map((section) => (
+        <section key={section.id} aria-label={section.component}>
+          <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 -mx-3 mb-2 flex items-center gap-2 border-b border-line bg-page/95 px-3 py-2 backdrop-blur sm:-mx-5 sm:px-5">
+            <h2 className="min-w-0 flex-1 text-sm font-semibold leading-snug">
+              <RichText text={section.component} />
+              <span className="ml-1.5 font-normal text-muted">· {section.rows.length}</span>
+            </h2>
+            <SectionTools section={section} props={props} align="end" />
+          </div>
+          {section.rows.length === 0 && (
+            <p className="rounded-xl border border-dashed border-line-strong px-3 py-4 text-center text-sm text-muted">
+              {props.filtered ? "No matching rows." : "No rows yet."}
+            </p>
+          )}
+          <ul className="space-y-2.5">
+            {section.rows.map((row) => {
+              const fill = row.highlight !== "none" ? `hl-${row.highlight}` : "bg-surface";
+              const due = dueDateOf(row, props.weekOf);
+              return (
+                <li key={row.id} data-row={row.id}>
+                  <button
+                    type="button"
+                    onClick={() => props.onOpenRow(row.id)}
+                    className={`${fill} ${props.flashId === row.id ? "flash" : ""} block w-full rounded-2xl border border-line p-3.5 text-left shadow-sm transition-transform active:scale-[0.99]`}
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="font-semibold text-muted">#{props.serial.get(row.id)}</span>
+                      {!tracker && row.component && (
+                        <span className={`rounded-md px-1.5 py-0.5 font-semibold ${fillClass(row, "component") || "bg-raised"}`}>
+                          <RichText text={row.component} />
+                        </span>
+                      )}
+                      <PriorityChip priority={row.priority} />
+                      {due && (
+                        <span className="ml-auto inline-flex items-center gap-1 rounded-md bg-surface/70 px-1.5 py-0.5">
+                          <CalendarClock className="h-3.5 w-3.5 text-muted" aria-hidden />
+                          <DueLabel row={row} weekOf={props.weekOf} today={props.today} short />
+                        </span>
+                      )}
+                    </div>
+                    {row.task && (
+                      <p className={`mt-2 whitespace-pre-wrap text-[15px] leading-snug ${fillClass(row, "task") ? `${fillClass(row, "task")} -mx-1 rounded px-1` : ""}`}>
+                        <RichText text={row.task} className={row.text === "normal" ? "font-medium" : `tx-${row.text}`} />
+                      </p>
+                    )}
+                    {tracker && (row.owner || row.responsibility) && (
+                      <p className="mt-1.5 text-xs text-muted">{[row.owner, row.responsibility].filter(Boolean).join(" · ")}</p>
+                    )}
+                    {(row.status || row.nextSteps) && (
+                      <div className="mt-2.5 grid gap-2">
+                        <CardBlock title={tracker ? "Status" : "Status (as on date)"} text={row.status} fill={fillClass(row, "status")} />
+                        <CardBlock title={tracker ? "Next steps" : "Next step"} text={row.nextSteps} fill={fillClass(row, "nextSteps")} />
+                      </div>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}

@@ -1,0 +1,104 @@
+// One fixed time zone, so the server (UTC on Vercel) and the browser agree on "today".
+export const APP_TIMEZONE = "Asia/Kolkata";
+
+const DAY_MS = 86_400_000;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export function todayISO(now: Date = new Date(), timeZone: string = APP_TIMEZONE): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+function toUTC(iso: string): number {
+  return Date.parse(`${iso}T00:00:00Z`);
+}
+
+export function isRealDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = toUTC(value);
+  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
+export function daysBetween(from: string, to: string): number {
+  return Math.round((toUTC(to) - toUTC(from)) / DAY_MS);
+}
+
+export function addDays(iso: string, days: number): string {
+  return new Date(toUTC(iso) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** "03-Dec-2026", the format the Excel sheet uses. */
+export function formatSheetDate(iso: string): string {
+  const [y, m, d] = iso.split("-");
+  return `${d}-${MONTHS[Number(m) - 1]}-${y}`;
+}
+
+/** "20 Nov 2026", or "20 Nov" with `short`. */
+export function formatDay(iso: string, short = false): string {
+  const [y, m, d] = iso.split("-");
+  return `${Number(d)} ${MONTHS[Number(m) - 1]}${short ? "" : ` ${y}`}`;
+}
+
+export function dateToISO(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+/** Reads "20-Nov-2026", "20 Nov 2026", "20/11/2026" or "2026-11-20". */
+export function parseLooseDate(text: string): string | null {
+  const value = text.trim();
+  if (isRealDate(value)) return value;
+  let match = value.match(/^(\d{1,2})[-\s/.]([A-Za-z]{3,9})[-\s/.,]+(\d{4})$/);
+  if (match) {
+    const month = MONTHS.findIndex((name) => name.toLowerCase() === match![2].slice(0, 3).toLowerCase());
+    if (month >= 0) return checked(Number(match[3]), month + 1, Number(match[1]));
+  }
+  match = value.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (match) return checked(Number(match[3]), Number(match[2]), Number(match[1]));
+  return null;
+}
+
+function checked(year: number, month: number, day: number): string | null {
+  const iso = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return isRealDate(iso) ? iso : null;
+}
+
+export function relativeTime(iso: string, now = Date.now()): string {
+  const minutes = Math.round((now - Date.parse(iso)) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+function ordinal(n: number): string {
+  const tail = n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");
+  return `${n}${tail}`;
+}
+
+/** "7th Dec to 11th Dec", the working week as the activity lists title it. */
+export function weekTitle(weekOf: string): string {
+  const end = addDays(weekOf, 4);
+  const part = (iso: string) => `${ordinal(Number(iso.slice(8)))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}`;
+  return `${part(weekOf)} to ${part(end)}`;
+}
+
+/** "7 – 11 Dec 2026". */
+export function weekRange(weekOf: string): string {
+  const end = addDays(weekOf, 4);
+  const [y1, m1, d1] = weekOf.split("-").map(Number);
+  const [y2, m2, d2] = end.split("-").map(Number);
+  if (y1 !== y2) return `${formatDay(weekOf)} – ${formatDay(end)}`;
+  if (m1 !== m2) return `${d1} ${MONTHS[m1 - 1]} – ${d2} ${MONTHS[m2 - 1]} ${y2}`;
+  return `${d1} – ${d2} ${MONTHS[m2 - 1]} ${y2}`;
+}
+
+/** Finds the first date in a title such as "Priority Activity List (7th Dec to 11th Dec)". */
+export function dateInTitle(text: string, fallbackYear: number): string | null {
+  const match = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\b(?:,?\s+(\d{4}))?/);
+  if (!match) return null;
+  const month = MONTHS.findIndex((name) => name.toLowerCase() === match[2].slice(0, 3).toLowerCase());
+  if (month < 0) return null;
+  const year = match[3] ? Number(match[3]) : Number(text.match(/\b(20\d{2})\b/)?.[1] ?? fallbackYear);
+  return checked(year, month + 1, Number(match[1]));
+}
