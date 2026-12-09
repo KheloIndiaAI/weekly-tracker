@@ -5,12 +5,14 @@ import {
   ChevronRight,
   Cloud,
   CloudOff,
+  Eye,
   FileDown,
   FileUp,
   FolderPlus,
   LayoutGrid,
   LoaderCircle,
   MoreHorizontal,
+  PencilLine,
   Plus,
   Printer,
   Search,
@@ -18,11 +20,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { RowViewer, type CommentActions } from "@/components/comments";
 import { RowEditor, SectionEditor, type RowAction } from "@/components/editors";
 import { SheetCards, SheetTable } from "@/components/sheet-views";
 import { useToast } from "@/components/toast";
 import { btn, card, Empty, field, label, Menu, MenuItem, PmuBadge, Segmented, Sheet } from "@/components/ui";
 import { api } from "@/lib/api";
+import { indexComments, type Comment } from "@/lib/comments";
 import { addDays, formatDay, formatSheetDate, relativeTime, todayISO, weekRange, weekTitle } from "@/lib/dates";
 import { exportFileName, exportWorkbook, importWorkbook, type ImportResult } from "@/lib/excel";
 import { setQuery } from "@/lib/router";
@@ -37,6 +41,7 @@ import {
   SECTION_NAME,
   serials,
   weekStats,
+  type FillCell,
   type Op,
   type Priority,
   type Row,
@@ -44,15 +49,18 @@ import {
   type Section,
   type Week,
 } from "@/lib/sheet";
-import { PMUS, type PmuId } from "@/lib/users";
+import { canEdit, PMUS, type PmuId, type User } from "@/lib/users";
 
-type Filter = "all" | "open" | "done" | "overdue" | Priority;
+type Filter = "all" | "open" | "done" | "overdue" | "commented" | Priority;
 type ViewMode = "sheet" | "cards";
 
 const VIEW_KEY = "view-mode";
+/** Per PMU: whether its own login last chose Edit or View. */
+const accessKey = (pmu: PmuId) => `access:${pmu}`;
 
 type Editing =
-  | { kind: "row"; rowId: string }
+  /** cell: the column tapped. edit: open the editor even in View mode (from the viewer's Edit button). */
+  | { kind: "row"; rowId: string; cell?: FillCell | null; edit?: boolean }
   | { kind: "newRow"; sectionId: string; index: number; row: Row }
   | { kind: "section"; sectionId: string }
   | { kind: "newSection" }
@@ -92,8 +100,9 @@ function useToday() {
   return today;
 }
 
-export function TrackerPage({ pmu }: { pmu: PmuId }) {
+export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   const info = PMUS[pmu];
+  const editable = canEdit(user, pmu);
   const layout = info.layout;
   const tracker = layout === "tracker";
   const { show, fail } = useToast();
@@ -112,6 +121,11 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
     return saved === "sheet" || saved === "cards" ? saved : null;
   });
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 767px)").matches);
+  const [access, setAccess] = useState<"edit" | "view">(() =>
+    editable && localStorage.getItem(accessKey(pmu)) !== "view" ? "edit" : "view"
+  );
+  const readOnly = !editable || access === "view";
+  const [comments, setComments] = useState<Comment[]>([]);
 
   const weekRef = useRef(week);
   weekRef.current = week;
@@ -137,12 +151,17 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
     async (weekOf: string | null) => {
       if (!weekOf) {
         setWeek(null);
+        setComments([]);
         setQuery("week", null);
         return;
       }
       try {
-        const { week: loaded } = await api<{ week: Week }>(`/api/pmus/${pmu}/weeks/${weekOf}`);
+        const [{ week: loaded }, { comments: notes }] = await Promise.all([
+          api<{ week: Week }>(`/api/pmus/${pmu}/weeks/${weekOf}`),
+          api<{ comments: Comment[] }>(`/api/pmus/${pmu}/weeks/${weekOf}/comments`),
+        ]);
         setWeek(loaded);
+        setComments(notes);
         setQuery("week", loaded.weekOf);
       } catch (err) {
         fail(err);
@@ -176,7 +195,11 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
   useEffect(() => {
     const refresh = async () => {
       const current = weekRef.current;
-      if (document.visibilityState !== "visible" || !current || sending.current || queue.current.length) return;
+      if (document.visibilityState !== "visible" || !current) return;
+      api<{ comments: Comment[] }>(`/api/pmus/${pmu}/weeks/${current.weekOf}/comments`)
+        .then(({ comments: notes }) => weekRef.current?.weekOf === current.weekOf && setComments(notes))
+        .catch(() => undefined);
+      if (sending.current || queue.current.length) return;
       try {
         const [{ week: latest }, { weeks: list }] = await Promise.all([
           api<{ week: Week }>(`/api/pmus/${pmu}/weeks/${current.weekOf}`),
@@ -244,6 +267,49 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
 
+  // ---------- Comments ----------
+
+  const commentActions: CommentActions = {
+    me: user.id,
+    onAdd: async (rowId, cell, body) => {
+      const weekOf = weekRef.current?.weekOf;
+      if (!weekOf) return false;
+      try {
+        const { comment } = await api<{ comment: Comment }>(`/api/pmus/${pmu}/weeks/${weekOf}/comments`, "POST", { rowId, cell, body });
+        setComments((list) => [...list, comment]);
+        return true;
+      } catch (err) {
+        fail(err);
+        return false;
+      }
+    },
+    onResolve: async (id, resolved) => {
+      try {
+        const { comment } = await api<{ comment: Comment }>(`/api/pmus/${pmu}/comments/${id}`, "PATCH", { resolved });
+        setComments((list) => list.map((c) => (c.id === id ? comment : c)));
+        show(resolved ? "Comment resolved" : "Comment reopened");
+      } catch (err) {
+        fail(err);
+      }
+    },
+    onDelete: async (id) => {
+      try {
+        await api(`/api/pmus/${pmu}/comments/${id}`, "DELETE");
+        setComments((list) => list.filter((c) => c.id !== id));
+      } catch (err) {
+        fail(err);
+      }
+    },
+  };
+  const notes = useMemo(() => indexComments(comments), [comments]);
+  const openComments = comments.filter((c) => !c.resolvedAt && findRow(week?.sections ?? [], c.rowId)).length;
+
+  const switchAccess = (value: "edit" | "view") => {
+    setAccess(value);
+    localStorage.setItem(accessKey(pmu), value);
+    setEditing(null);
+  };
+
   // ---------- Derived ----------
 
   const serial = useMemo(() => serials(week?.sections ?? []), [week]);
@@ -273,12 +339,14 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
           return isDone(row);
         case "overdue":
           return dueTone(row, week.weekOf, today) === "overdue";
+        case "commented":
+          return (notes.openByRow.get(row.id) ?? 0) > 0;
         default:
           return row.priority === filter && !isDone(row);
       }
     };
     return week.sections.map((s) => ({ ...s, rows: s.rows.filter(keep) })).filter((s) => s.rows.length > 0);
-  }, [week, query, filter, filtered, today]);
+  }, [week, query, filter, filtered, today, notes]);
   const visibleCount = visible.reduce((n, s) => n + s.rows.length, 0);
 
   // ---------- Actions ----------
@@ -415,7 +483,7 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
       if (event.key === "/") {
         event.preventDefault();
         document.getElementById("sheet-search")?.focus();
-      } else if (event.key.toLowerCase() === "n" && weekRef.current) {
+      } else if (event.key.toLowerCase() === "n" && weekRef.current && !readOnly) {
         event.preventDefault();
         startNewRow();
       }
@@ -444,6 +512,7 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
           : [{ key: "open" as Filter, label: "Open", count: stats.total - stats.done, tone: "" }]),
         ...(tracker ? [{ key: "overdue" as Filter, label: "Overdue", count: stats.overdue, tone: "text-danger" }] : []),
         { key: "done", label: "Done", count: stats.done, tone: "text-good" },
+        ...(openComments > 0 ? [{ key: "commented" as Filter, label: "Comments", count: notes.openByRow.size, tone: "bg-warn-soft text-warn" }] : []),
       ]
     : [];
 
@@ -512,8 +581,31 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
           </p>
         )}
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {editable ? (
+            <Segmented
+              label="Edit or view"
+              value={access}
+              onChange={switchAccess}
+              options={[
+                { value: "edit", label: <><PencilLine className="h-4 w-4" aria-hidden /> Edit</>, title: "Edit the sheet" },
+                { value: "view", label: <><Eye className="h-4 w-4" aria-hidden /> View</>, title: "Read the sheet without changing it. Comments still work." },
+              ]}
+            />
+          ) : (
+            <span
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-raised px-3 text-sm font-medium text-muted"
+              title="The super admin views PMU sheets and can comment on any row or cell."
+            >
+              <Eye className="h-4 w-4" aria-hidden /> View only
+            </span>
+          )}
           {week && (
+            <button type="button" className={btn.secondary} onClick={() => window.print()} aria-label="Print">
+              <Printer className="h-4 w-4" aria-hidden /> <span className="max-sm:hidden">Print</span>
+            </button>
+          )}
+          {week && !readOnly && (
             <button type="button" className={`${btn.primary} max-sm:hidden`} onClick={() => startNewRow()}>
               <Plus className="h-4 w-4" aria-hidden /> Add {tracker ? "task" : "activity"}
             </button>
@@ -521,26 +613,34 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
           <Menu label={<span className="hidden sm:inline">More</span>} icon={<MoreHorizontal className="h-4 w-4" aria-hidden />}>
             {(close) => (
               <>
-                <MenuItem icon={<CalendarPlus />} onClick={() => (close(), setEditing({ kind: "newWeek" }))}>
-                  Start a new week
-                </MenuItem>
-                <MenuItem icon={<FolderPlus />} disabled={!week} onClick={() => (close(), setEditing({ kind: "newSection" }))}>
-                  Add {noun.toLowerCase()}
-                </MenuItem>
-                <div className="my-1 h-px bg-line" />
-                <MenuItem icon={<FileUp />} onClick={() => (close(), setEditing({ kind: "import" }))}>
-                  Import from Excel
-                </MenuItem>
+                {!readOnly && (
+                  <>
+                    <MenuItem icon={<CalendarPlus />} onClick={() => (close(), setEditing({ kind: "newWeek" }))}>
+                      Start a new week
+                    </MenuItem>
+                    <MenuItem icon={<FolderPlus />} disabled={!week} onClick={() => (close(), setEditing({ kind: "newSection" }))}>
+                      Add {noun.toLowerCase()}
+                    </MenuItem>
+                    <div className="my-1 h-px bg-line" />
+                    <MenuItem icon={<FileUp />} onClick={() => (close(), setEditing({ kind: "import" }))}>
+                      Import from Excel
+                    </MenuItem>
+                  </>
+                )}
                 <MenuItem icon={<FileDown />} disabled={!week} onClick={() => (close(), void exportExcel())}>
                   Download as Excel
                 </MenuItem>
                 <MenuItem icon={<Printer />} disabled={!week} onClick={() => (close(), setTimeout(() => window.print(), 50))}>
                   Print / save as PDF
                 </MenuItem>
-                <div className="my-1 h-px bg-line" />
-                <MenuItem icon={<Trash2 />} danger disabled={!week} onClick={() => (close(), void deleteWeek())}>
-                  Delete this week
-                </MenuItem>
+                {!readOnly && (
+                  <>
+                    <div className="my-1 h-px bg-line" />
+                    <MenuItem icon={<Trash2 />} danger disabled={!week} onClick={() => (close(), void deleteWeek())}>
+                      Delete this week
+                    </MenuItem>
+                  </>
+                )}
               </>
             )}
           </Menu>
@@ -555,6 +655,12 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
         </div>
       ) : !week ? (
         <Empty title={`No sheet for ${info.name} yet`}>
+          {readOnly ? (
+            <p>
+              {editable ? "Switch to Edit to import an Excel file or start a week." : `The ${info.name} team hasn't added a sheet yet.`}
+            </p>
+          ) : (
+          <>
           <p>Bring in last week’s Excel file, or start an empty sheet for this week.</p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <button type="button" className={btn.primary} onClick={() => setEditing({ kind: "import" })}>
@@ -564,6 +670,8 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
               <CalendarPlus className="h-4 w-4" aria-hidden /> Start an empty week
             </button>
           </div>
+          </>
+          )}
         </Empty>
       ) : (
         <>
@@ -636,10 +744,16 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
 
           {week.sections.length === 0 ? (
             <Empty title="This sheet is empty">
-              <p>Add a {noun.toLowerCase()} to group your rows, then add rows under it.</p>
-              <button type="button" className={`${btn.primary} mt-4`} onClick={() => setEditing({ kind: "newSection" })}>
-                <FolderPlus className="h-4 w-4" aria-hidden /> Add {noun.toLowerCase()}
-              </button>
+              {readOnly ? (
+                <p>Nothing has been added to this week yet.</p>
+              ) : (
+                <>
+                  <p>Add a {noun.toLowerCase()} to group your rows, then add rows under it.</p>
+                  <button type="button" className={`${btn.primary} mt-4`} onClick={() => setEditing({ kind: "newSection" })}>
+                    <FolderPlus className="h-4 w-4" aria-hidden /> Add {noun.toLowerCase()}
+                  </button>
+                </>
+              )}
             </Empty>
           ) : visibleCount === 0 && filtered ? (
             <Empty title="Nothing matches">
@@ -656,7 +770,9 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
                   serial={serial}
                   filtered={filtered}
                   flashId={flashId}
-                  onOpenRow={(rowId) => setEditing({ kind: "row", rowId })}
+                  readOnly={readOnly}
+                  notes={notes}
+                  onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell })}
                   onOpenSection={(sectionId) => setEditing({ kind: "section", sectionId })}
                   onAddRow={(sectionId) => startNewRow(sectionId)}
                 />
@@ -670,7 +786,9 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
                   serial={serial}
                   filtered={filtered}
                   flashId={flashId}
-                  onOpenRow={(rowId) => setEditing({ kind: "row", rowId })}
+                  readOnly={readOnly}
+                  notes={notes}
+                  onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell })}
                   onOpenSection={(sectionId) => setEditing({ kind: "section", sectionId })}
                   onAddRow={(sectionId) => startNewRow(sectionId)}
                 />
@@ -680,7 +798,7 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
         </>
       )}
 
-      {week && (
+      {week && !readOnly && (
         <button
           type="button"
           onClick={() => startNewRow()}
@@ -691,7 +809,23 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
         </button>
       )}
 
-      {week && editingRow && (
+      {week && editingRow && editing?.kind === "row" && readOnly && !editing.edit && (
+        <RowViewer
+          key={editingRow.row.id}
+          row={editingRow.row}
+          layout={layout}
+          weekOf={week.weekOf}
+          sectionName={editingRow.section.component}
+          serial={serial.get(editingRow.row.id) ?? null}
+          comments={comments.filter((c) => c.rowId === editingRow.row.id)}
+          focusCell={editing.cell}
+          actions={commentActions}
+          onEdit={editable ? () => setEditing({ kind: "row", rowId: editingRow.row.id, edit: true }) : undefined}
+          onClose={() => setEditing(null)}
+        />
+      )}
+
+      {week && editingRow && editing?.kind === "row" && (!readOnly || editing.edit) && (
         <RowEditor
           key={editingRow.row.id}
           row={editingRow.row}
@@ -706,6 +840,9 @@ export function TrackerPage({ pmu }: { pmu: PmuId }) {
             first: week.sections[0].rows[0]?.id === editingRow.row.id,
             last: week.sections.at(-1)?.rows.at(-1)?.id === editingRow.row.id,
           }}
+          comments={comments.filter((c) => c.rowId === editingRow.row.id)}
+          commentActions={commentActions}
+          focusCell={editing.cell ?? null}
           onSave={(fields, sectionId) => saveRow(editingRow.row.id, fields, sectionId)}
           onAction={(action) => rowAction(editingRow.row.id, action)}
           onClose={() => setEditing(null)}

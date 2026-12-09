@@ -252,6 +252,19 @@ summary {
   outline: 2px solid var(--c-accent);
   outline-offset: -2px;
 }
+/* A cell with open comments: a corner marker, like a note in Excel. */
+.sheet-table td.has-note {
+  position: relative;
+}
+.sheet-table td.has-note::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  border-style: solid;
+  border-width: 0 9px 9px 0;
+  border-color: transparent #e8590c transparent transparent;
+}
 .flash {
   animation: flash 1.6s ease-out;
 }
@@ -411,6 +424,9 @@ dialog.sheet[open] {
   }
   .sheet-table tr {
     break-inside: avoid;
+  }
+  .sheet-table td.has-note::after {
+    display: none;
   }
   * {
     print-color-adjust: exact;

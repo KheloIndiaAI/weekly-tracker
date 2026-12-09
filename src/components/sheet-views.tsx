@@ -1,5 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
-import { CalendarClock, Pencil, Plus } from "lucide-react";
+import { CalendarClock, MessageSquare, Pencil, Plus } from "lucide-react";
+import { cellKey, type CommentIndex } from "@/lib/comments";
 import { formatDay, formatSheetDate } from "@/lib/dates";
 import { toRuns } from "@/lib/richtext";
 import {
@@ -24,7 +25,11 @@ export interface ViewProps {
   serial: Map<string, number>;
   filtered: boolean;
   flashId: string | null;
-  onOpenRow: (rowId: string) => void;
+  /** Hides everything that edits: add buttons, group tools. */
+  readOnly: boolean;
+  notes: CommentIndex;
+  /** cell is the column tapped, so its comments can open straight away. */
+  onOpenRow: (rowId: string, cell?: FillCell | null) => void;
   onOpenSection: (sectionId: string) => void;
   onAddRow: (sectionId: string) => void;
 }
@@ -88,6 +93,7 @@ function cellContent(key: ColumnKey, row: Row, props: ViewProps): ReactNode {
 
 function SectionTools({ section, props, align = "center" }: { section: Section; props: ViewProps; align?: "center" | "end" }) {
   const noun = SECTION_NAME[props.layout].toLowerCase();
+  if (props.readOnly) return null;
   return (
     <span className={`no-print inline-flex gap-1 ${align === "center" ? "justify-center" : ""}`}>
       <button
@@ -189,7 +195,7 @@ export function SheetTable(props: ViewProps) {
                   )}
                   <td colSpan={layout === "tracker" ? columns.length - 2 : columns.length} className="text-center text-sm text-muted">
                     {props.filtered ? "No matching rows." : "No rows yet."}{" "}
-                    {!props.filtered && (
+                    {!props.filtered && !props.readOnly && (
                       <button type="button" className="no-print font-semibold text-accent-ink underline" onClick={() => props.onAddRow(section.id)}>
                         Add one
                       </button>
@@ -203,7 +209,10 @@ export function SheetTable(props: ViewProps) {
                   data-row={row.id}
                   className={`task-row ${props.flashId === row.id ? "flash" : ""}`}
                   tabIndex={0}
-                  onClick={() => props.onOpenRow(row.id)}
+                  onClick={(event) => {
+                    const cell = (event.target as HTMLElement).closest("td")?.dataset.cell as FillCell | undefined;
+                    props.onOpenRow(row.id, cell);
+                  }}
                   onKeyDown={openOnKey(row.id)}
                 >
                   {columns.map((c) => {
@@ -225,10 +234,30 @@ export function SheetTable(props: ViewProps) {
                         </td>
                       ) : null;
                     }
+                    if (c.key === "sno") {
+                      const open = props.notes.openByRow.get(row.id) ?? 0;
+                      return (
+                        <td key={c.key} className="cell text-center text-muted">
+                          {cellContent(c.key, row, props)}
+                          {open > 0 && (
+                            <span
+                              className="no-print mx-auto mt-1 flex w-fit items-center gap-0.5 rounded-full bg-warn-soft px-1.5 text-[11px] font-semibold text-warn"
+                              title={`${open} open comment${open === 1 ? "" : "s"}`}
+                            >
+                              <MessageSquare className="h-3 w-3" aria-hidden />
+                              {open}
+                            </span>
+                          )}
+                        </td>
+                      );
+                    }
+                    const noted = props.notes.openCells.has(cellKey(row.id, c.key as FillCell));
                     return (
                       <td
                         key={c.key}
-                        className={`cell ${c.center ? "text-center" : ""} ${c.key === "sno" ? "text-muted" : fillClass(row, c.key as FillCell)}`}
+                        data-cell={c.key}
+                        className={`cell ${c.center ? "text-center" : ""} ${fillClass(row, c.key as FillCell)} ${noted ? "has-note" : ""}`}
+                        title={noted ? "Has comments" : undefined}
                       >
                         {cellContent(c.key, row, props)}
                       </td>
@@ -291,6 +320,12 @@ export function SheetCards(props: ViewProps) {
                   >
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
                       <span className="font-semibold text-muted">#{props.serial.get(row.id)}</span>
+                      {(props.notes.openByRow.get(row.id) ?? 0) > 0 && (
+                        <span className="no-print inline-flex items-center gap-0.5 rounded-full bg-warn-soft px-1.5 py-0.5 font-semibold text-warn">
+                          <MessageSquare className="h-3 w-3" aria-hidden />
+                          {props.notes.openByRow.get(row.id)}
+                        </span>
+                      )}
                       {!tracker && row.component && (
                         <span className={`rounded-md px-1.5 py-0.5 font-semibold ${fillClass(row, "component") || "bg-raised"}`}>
                           <RichText text={row.component} />

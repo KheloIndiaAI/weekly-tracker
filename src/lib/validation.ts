@@ -56,3 +56,11 @@ export function formatZodError(error: z.ZodError): string {
   const issue = error.issues[0];
   return issue ? `${issue.path.join(".") || "request"}: ${issue.message}` : "Invalid request";
 }
+
+export const createCommentSchema = z.object({
+  rowId: z.string().min(1).max(64),
+  cell: z.enum(FILL_CELLS).nullable(),
+  body: z.string().trim().min(1, "Write a comment first.").max(2000, "Keep comments under 2,000 characters."),
+});
+
+export const patchCommentSchema = z.object({ resolved: z.boolean() });

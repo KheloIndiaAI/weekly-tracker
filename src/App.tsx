@@ -75,7 +75,7 @@ export function App() {
 
   return (
     <Shell user={session.user} path={path} onSignOut={signOut}>
-      {segment === "overview" ? <OverviewPage /> : isPmuId(segment) ? <TrackerPage key={segment} pmu={segment} /> : null}
+      {segment === "overview" ? <OverviewPage /> : isPmuId(segment) ? <TrackerPage key={segment} pmu={segment} user={session.user} /> : null}
     </Shell>
   );
 }

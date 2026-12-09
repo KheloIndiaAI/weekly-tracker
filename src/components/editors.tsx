@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
+import type { Comment } from "@/lib/comments";
 import { addDays, daysBetween, formatDay, formatSheetDate } from "@/lib/dates";
 import {
   dueDateOf,
@@ -32,6 +33,7 @@ import {
   type Section,
 } from "@/lib/sheet";
 import type { Layout } from "@/lib/users";
+import { RowComments, type CommentActions } from "./comments";
 import { btn, field, label, Sheet } from "./ui";
 
 export type RowAction = "up" | "down" | "insertBelow" | "duplicate" | "delete";
@@ -180,6 +182,9 @@ export function RowEditor({
   weekOf,
   suggestions,
   position,
+  comments,
+  commentActions,
+  focusCell = null,
   onSave,
   onAction,
   onClose,
@@ -193,6 +198,10 @@ export function RowEditor({
   suggestions: { owners: string[]; people: string[]; components: string[] };
   /** S.No. and whether the row can move up or down. */
   position: { serial: number | null; first: boolean; last: boolean };
+  /** Existing rows only. */
+  comments?: Comment[];
+  commentActions?: CommentActions;
+  focusCell?: FillCell | null;
   onSave: (fields: RowFields, sectionId: string) => void;
   onAction: (action: RowAction) => void;
   onClose: () => void;
@@ -481,6 +490,10 @@ export function RowEditor({
             ))}
           </div>
         </div>
+
+        {!isNew && comments && commentActions && (
+          <RowComments rowId={row.id} layout={layout} comments={comments} initialTarget={focusCell} actions={commentActions} />
+        )}
 
         {!isNew && (
           <div className="border-t border-line pt-4">

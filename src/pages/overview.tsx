@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowRight, CircleCheckBig, ListChecks, Siren } from "lucide-react";
+import { AlertTriangle, ArrowRight, CircleCheckBig, ListChecks, MessageSquare, Siren } from "lucide-react";
 import { RichText } from "@/components/sheet-views";
 import { useToast } from "@/components/toast";
 import { card, Empty, PmuBadge, PriorityChip } from "@/components/ui";
@@ -13,6 +13,7 @@ interface Entry {
   pmu: PmuId;
   weekCount: number;
   latest: Week | null;
+  openComments: number;
 }
 
 function Stat({ icon, label, value, tone = "" }: { icon: React.ReactNode; label: string; value: number; tone?: string }) {
@@ -78,12 +79,12 @@ export function OverviewPage() {
       <header className="mb-5">
         <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
         <p className="text-sm text-muted">
-          Latest week of each PMU · {totals.total} rows, {totals.done} done
+          Latest week of each PMU · {totals.total} rows, {totals.done} done · view only: open a PMU to read it and comment on any row or cell
         </p>
       </header>
 
       <div className="grid gap-4 md:grid-cols-3">
-        {entries.map(({ pmu, latest, weekCount }) => {
+        {entries.map(({ pmu, latest, weekCount, openComments }) => {
           const info = PMUS[pmu];
           const stats = latest ? weekStats(latest, today) : null;
           const pct = stats && stats.total ? Math.round((stats.done / stats.total) * 100) : 0;
@@ -130,8 +131,15 @@ export function OverviewPage() {
                       <div className="h-full rounded-full bg-good transition-all" style={{ width: `${pct}%` }} />
                     </div>
                   </div>
-                  <p className="mt-auto pt-4 text-xs text-muted">
-                    Last saved by {latest!.updatedBy}, {relativeTime(latest!.updatedAt)}
+                  <p className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-4 text-xs text-muted">
+                    <span>
+                      Last saved by {latest!.updatedBy}, {relativeTime(latest!.updatedAt)}
+                    </span>
+                    {openComments > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-warn-soft px-2 py-0.5 font-semibold text-warn">
+                        <MessageSquare className="h-3 w-3" aria-hidden /> {openComments} open comment{openComments === 1 ? "" : "s"}
+                      </span>
+                    )}
                   </p>
                 </>
               ) : (

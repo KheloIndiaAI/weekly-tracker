@@ -63,6 +63,11 @@ export function canAccess(user: User, pmu: PmuId): boolean {
   return user.pmu === null || user.pmu === pmu;
 }
 
+/** Only a PMU's own login edits its sheets. The super admin views every PMU and can comment, but not edit. */
+export function canEdit(user: User, pmu: PmuId): boolean {
+  return user.pmu === pmu;
+}
+
 export function homePath(user: User): string {
   return user.pmu ? `/${user.pmu}` : "/overview";
 }

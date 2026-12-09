@@ -4,15 +4,26 @@
 //    limited per network before the password is checked, and the error never says which part was wrong.
 //  - Sessions: a signed cookie (HMAC with the SESSION_SECRET secret) naming the user, HttpOnly, Secure,
 //    SameSite=Strict, valid for 30 days. Nothing is stored for it.
-//  - Access: the super admin opens all three PMUs; each PMU login opens only its own. Checked on every call.
+//  - Access: the super admin opens all three PMUs read-only and can comment; each PMU login opens, edits and
+//    comments on only its own. Checked on every call.
 //  - Requests that change anything must be same-origin JSON carrying the X-WT header (no cross-site forms).
 //  - Sheets: one D1 row per PMU per week. Saves carry a version number, so two people saving at once never
 //    overwrite each other: the later save is re-applied on top of the earlier one.
+//  - Comments: one D1 row each, on a sheet row or one of its cells. Anyone who can open the PMU can comment and
+//    resolve; only the author can delete.
 
-import { applyOp, carryForward, type Section, type Week } from "../src/lib/sheet";
+import type { Comment } from "../src/lib/comments";
+import { applyOp, carryForward, newId, type FillCell, type Section, type Week } from "../src/lib/sheet";
 import { createSessionToken, readSessionToken, SESSION_DAYS } from "../src/lib/session";
-import { canAccess, findUserId, homePath, isPmuId, PMU_IDS, USERS, type PmuId, type User } from "../src/lib/users";
-import { createWeekSchema, formatZodError, loginSchema, patchWeekSchema } from "../src/lib/validation";
+import { canAccess, canEdit, findUserId, homePath, isPmuId, PMU_IDS, USERS, type PmuId, type User, type UserId } from "../src/lib/users";
+import {
+  createCommentSchema,
+  createWeekSchema,
+  formatZodError,
+  loginSchema,
+  patchCommentSchema,
+  patchWeekSchema,
+} from "../src/lib/validation";
 
 interface Env {
   DB: D1Database;
@@ -101,6 +112,44 @@ async function getWeek(env: Env, pmu: PmuId, weekOf: string) {
   return row ? toWeek(row) : null;
 }
 
+interface CommentRow {
+  id: string;
+  row_id: string;
+  cell: string | null;
+  body: string;
+  author_id: string;
+  author: string;
+  created_at: string;
+  resolved_at: string | null;
+  resolved_by: string | null;
+}
+
+const toComment = (row: CommentRow): Comment => ({
+  id: row.id,
+  rowId: row.row_id,
+  cell: row.cell as FillCell | null,
+  body: row.body,
+  authorId: row.author_id as UserId,
+  author: row.author,
+  createdAt: row.created_at,
+  resolvedAt: row.resolved_at,
+  resolvedBy: row.resolved_by,
+});
+
+async function listComments(env: Env, pmu: PmuId, weekOf: string): Promise<Comment[]> {
+  const { results } = await env.DB.prepare("SELECT * FROM comments WHERE pmu = ? AND week_of = ? ORDER BY created_at")
+    .bind(pmu, weekOf)
+    .all<CommentRow>();
+  return results.map(toComment);
+}
+
+async function openCommentCount(env: Env, pmu: PmuId, weekOf: string): Promise<number> {
+  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM comments WHERE pmu = ? AND week_of = ? AND resolved_at IS NULL")
+    .bind(pmu, weekOf)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
 // ---------- Routes ----------
 
 async function login(req: Request, env: Env): Promise<Response> {
@@ -130,7 +179,12 @@ async function overview(env: Env, user: User): Promise<Response> {
   const entries = await Promise.all(
     PMU_IDS.map(async (pmu) => {
       const weeks = await listWeeks(env, pmu);
-      return { pmu, weekCount: weeks.length, latest: weeks[0] ? await getWeek(env, pmu, weeks[0]) : null };
+      return {
+        pmu,
+        weekCount: weeks.length,
+        latest: weeks[0] ? await getWeek(env, pmu, weeks[0]) : null,
+        openComments: weeks[0] ? await openCommentCount(env, pmu, weeks[0]) : 0,
+      };
     })
   );
   return json({ entries });
@@ -156,6 +210,8 @@ async function createWeek(req: Request, env: Env, user: User, pmu: PmuId): Promi
   )
     .bind(pmu, weekOf, JSON.stringify(content), now, user.name)
     .run();
+  // A replaced sheet has new rows, so comments on the old ones have nothing left to point at.
+  if (existing) await env.DB.prepare("DELETE FROM comments WHERE pmu = ? AND week_of = ?").bind(pmu, weekOf).run();
   return json({ week: await getWeek(env, pmu, weekOf) }, 201);
 }
 
@@ -180,6 +236,50 @@ async function patchWeek(req: Request, env: Env, user: User, pmu: PmuId, weekOf:
   return fail("Someone else is saving this sheet right now. Try again.", 409);
 }
 
+async function addComment(req: Request, env: Env, user: User, pmu: PmuId, weekOf: string): Promise<Response> {
+  const parsed = createCommentSchema.safeParse(await body(req));
+  if (!parsed.success) return fail(formatZodError(parsed.error), 400);
+  const week = await getWeek(env, pmu, weekOf);
+  if (!week) return fail("That week's sheet no longer exists.", 404);
+  const { rowId, cell, body: text } = parsed.data;
+  if (!week.sections.some((s) => s.rows.some((r) => r.id === rowId))) return fail("That row has been deleted.", 404);
+  const comment: Comment = {
+    id: newId(),
+    rowId,
+    cell,
+    body: text,
+    authorId: user.id,
+    author: user.name,
+    createdAt: new Date().toISOString(),
+    resolvedAt: null,
+    resolvedBy: null,
+  };
+  await env.DB.prepare(
+    "INSERT INTO comments (id, pmu, week_of, row_id, cell, body, author_id, author, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  )
+    .bind(comment.id, pmu, weekOf, rowId, cell, text, user.id, user.name, comment.createdAt)
+    .run();
+  return json({ comment }, 201);
+}
+
+async function changeComment(req: Request, env: Env, user: User, pmu: PmuId, id: string): Promise<Response> {
+  const row = await env.DB.prepare("SELECT * FROM comments WHERE id = ? AND pmu = ?").bind(id, pmu).first<CommentRow>();
+  if (!row) return fail("That comment has been deleted.", 404);
+  if (req.method === "DELETE") {
+    if (row.author_id !== user.id) return fail("Only the person who wrote a comment can delete it.", 403);
+    await env.DB.prepare("DELETE FROM comments WHERE id = ?").bind(id).run();
+    return json({ ok: true });
+  }
+  const parsed = patchCommentSchema.safeParse(await body(req));
+  if (!parsed.success) return fail(formatZodError(parsed.error), 400);
+  const now = new Date().toISOString();
+  const [resolvedAt, resolvedBy] = parsed.data.resolved ? [now, user.name] : [null, null];
+  await env.DB.prepare("UPDATE comments SET resolved_at = ?, resolved_by = ? WHERE id = ?").bind(resolvedAt, resolvedBy, id).run();
+  return json({ comment: toComment({ ...row, resolved_at: resolvedAt, resolved_by: resolvedBy }) });
+}
+
+const READ_ONLY = "The super admin can view and comment on PMU sheets, but only the PMU's own login can edit them.";
+
 async function api(req: Request, env: Env, url: URL): Promise<Response> {
   const path = url.pathname;
   const method = req.method;
@@ -198,11 +298,27 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
   if (path === "/api/me" && method === "GET") return json({ user, home: homePath(user) });
   if (path === "/api/overview" && method === "GET") return overview(env, user);
 
-  const match = path.match(/^\/api\/pmus\/([a-z-]+)\/weeks(?:\/(\d{4}-\d{2}-\d{2}))?$/);
+  const commentMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/comments\/([A-Za-z0-9_-]{1,64})$/);
+  if (commentMatch) {
+    const [, pmu, id] = commentMatch;
+    if (!isPmuId(pmu)) return fail("No such PMU", 404);
+    if (!canAccess(user, pmu)) return fail("This login can't open that PMU.", 403);
+    if (method === "PATCH" || method === "DELETE") return changeComment(req, env, user, pmu, id);
+    return fail("Method not allowed", 405);
+  }
+
+  const match = path.match(/^\/api\/pmus\/([a-z-]+)\/weeks(?:\/(\d{4}-\d{2}-\d{2})(\/comments)?)?$/);
   if (!match) return fail("Not found", 404);
-  const [, pmu, weekOf] = match;
+  const [, pmu, weekOf, comments] = match;
   if (!isPmuId(pmu)) return fail("No such PMU", 404);
   if (!canAccess(user, pmu)) return fail("This login can't open that PMU.", 403);
+
+  if (weekOf && comments) {
+    if (method === "GET") return json({ comments: await listComments(env, pmu, weekOf) });
+    if (method === "POST") return addComment(req, env, user, pmu, weekOf);
+    return fail("Method not allowed", 405);
+  }
+  if (method !== "GET" && !canEdit(user, pmu)) return fail(READ_ONLY, 403);
 
   if (!weekOf) {
     if (method === "GET") return json({ weeks: await listWeeks(env, pmu) });
@@ -215,7 +331,9 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     if (method === "PATCH") return patchWeek(req, env, user, pmu, weekOf);
     if (method === "DELETE") {
       const result = await env.DB.prepare("DELETE FROM weeks WHERE pmu = ? AND week_of = ?").bind(pmu, weekOf).run();
-      return result.meta.changes ? json({ ok: true }) : fail("That week's sheet no longer exists.", 404);
+      if (!result.meta.changes) return fail("That week's sheet no longer exists.", 404);
+      await env.DB.prepare("DELETE FROM comments WHERE pmu = ? AND week_of = ?").bind(pmu, weekOf).run();
+      return json({ ok: true });
     }
   }
   return fail("Method not allowed", 405);
