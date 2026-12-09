@@ -136,7 +136,7 @@ function CellField({
 }
 
 /** Wraps the selected words in **…**, or removes the markers if they are already there. */
-function toggleBold(el: HTMLTextAreaElement | null, value: string, set: (value: string) => void) {
+export function toggleBold(el: HTMLTextAreaElement | null, value: string, set: (value: string) => void) {
   if (!el) return;
   let { selectionStart: start, selectionEnd: end } = el;
   // Double-clicking a word also selects the space after it; bold only the words.

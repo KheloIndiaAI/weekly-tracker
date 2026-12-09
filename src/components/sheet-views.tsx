@@ -1,5 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { CalendarClock, MessageSquare, Pencil, Plus } from "lucide-react";
+import { CalendarClock, Maximize2, MessageSquare, Pencil, Plus } from "lucide-react";
+import { InlineCell } from "./inline-cell";
 import { cellKey, type CommentIndex } from "@/lib/comments";
 import { formatDay, formatSheetDate } from "@/lib/dates";
 import { toRuns } from "@/lib/richtext";
@@ -12,6 +13,7 @@ import {
   type DueTone,
   type FillCell,
   type Row,
+  type RowFields,
   type Section,
 } from "@/lib/sheet";
 import type { Layout } from "@/lib/users";
@@ -30,6 +32,8 @@ export interface ViewProps {
   notes: CommentIndex;
   /** cell is the column tapped, so its comments can open straight away. */
   onOpenRow: (rowId: string, cell?: FillCell | null) => void;
+  /** When given, clicking a cell edits just that cell in place. */
+  onEditCell?: (rowId: string, patch: Partial<RowFields>) => void;
   onOpenSection: (sectionId: string) => void;
   onAddRow: (sectionId: string) => void;
 }
@@ -159,6 +163,9 @@ export function SheetTable(props: ViewProps) {
     observer.observe(el);
     return () => observer.disconnect();
   }, [minWidth]);
+  const [active, setActive] = useState<{ rowId: string; cell: FillCell } | null>(null);
+  const inline = !props.readOnly && props.onEditCell ? props.onEditCell : null;
+
   const openOnKey = (rowId: string) => (event: React.KeyboardEvent) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -223,10 +230,16 @@ export function SheetTable(props: ViewProps) {
                   className={`task-row ${props.flashId === row.id ? "flash" : ""}`}
                   tabIndex={0}
                   onClick={(event) => {
-                    const cell = (event.target as HTMLElement).closest("td")?.dataset.cell as FillCell | undefined;
-                    props.onOpenRow(row.id, cell);
+                    const td = (event.target as HTMLElement).closest("td");
+                    if (td?.classList.contains("editing")) return;
+                    const cell = td?.dataset.cell as FillCell | undefined;
+                    if (inline && cell) setActive({ rowId: row.id, cell });
+                    else props.onOpenRow(row.id, cell);
                   }}
-                  onKeyDown={openOnKey(row.id)}
+                  onKeyDown={(event) => {
+                    if ((event.target as HTMLElement).closest("td.editing")) return;
+                    openOnKey(row.id)(event);
+                  }}
                 >
                   {columns.map((c) => {
                     if (c.key === "section") {
@@ -250,8 +263,13 @@ export function SheetTable(props: ViewProps) {
                     if (c.key === "sno") {
                       const open = props.notes.openByRow.get(row.id) ?? 0;
                       return (
-                        <td key={c.key} className="cell text-center text-muted">
+                        <td
+                          key={c.key}
+                          className={`cell text-center text-muted ${inline ? "row-handle" : ""}`}
+                          title={inline ? "Open the whole row" : undefined}
+                        >
                           {cellContent(c.key, row, props)}
+                          {inline && <Maximize2 className="no-print row-handle-icon mx-auto mt-1 h-3.5 w-3.5" aria-hidden />}
                           {open > 0 && (
                             <span
                               className="no-print mx-auto mt-1 flex w-fit items-center gap-0.5 rounded-full bg-warn-soft px-1.5 text-[11px] font-semibold text-warn"
@@ -265,12 +283,32 @@ export function SheetTable(props: ViewProps) {
                       );
                     }
                     const noted = props.notes.openCells.has(cellKey(row.id, c.key as FillCell));
+                    if (inline && active?.rowId === row.id && active.cell === c.key) {
+                      return (
+                        <td key={c.key} data-cell={c.key} className={`cell editing ${fillClass(row, c.key as FillCell)}`}>
+                          <InlineCell
+                            row={row}
+                            cell={c.key as FillCell}
+                            weekOf={props.weekOf}
+                            onSave={(patch) => {
+                              setActive(null);
+                              inline(row.id, patch);
+                            }}
+                            onCancel={() => setActive(null)}
+                            onOpenRow={(cell) => {
+                              setActive(null);
+                              props.onOpenRow(row.id, cell ?? undefined);
+                            }}
+                          />
+                        </td>
+                      );
+                    }
                     return (
                       <td
                         key={c.key}
                         data-cell={c.key}
-                        className={`cell ${c.center ? "text-center" : ""} ${fillClass(row, c.key as FillCell)} ${noted ? "has-note" : ""}`}
-                        title={noted ? "Has comments" : undefined}
+                        className={`cell ${c.center ? "text-center" : ""} ${fillClass(row, c.key as FillCell)} ${noted ? "has-note" : ""} ${inline ? "editable" : ""}`}
+                        title={noted ? "Has comments" : inline ? "Click to edit" : undefined}
                       >
                         {cellContent(c.key, row, props)}
                       </td>

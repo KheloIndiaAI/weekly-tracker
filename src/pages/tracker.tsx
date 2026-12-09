@@ -766,7 +766,8 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
                   flashId={flashId}
                   readOnly={readOnly}
                   notes={notes}
-                  onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell })}
+                  onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell, edit: true })}
+                  onEditCell={(rowId, patch) => dispatch({ type: "updateRow", rowId, patch })}
                   onOpenSection={(sectionId) => setEditing({ kind: "section", sectionId })}
                   onAddRow={(sectionId) => startNewRow(sectionId)}
                 />
