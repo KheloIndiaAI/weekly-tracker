@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { todayISO } from "./dates";
+import type { Week } from "./sheet";
+import type { PmuId } from "./users";
 import { followupLists, trackedItems, type Entry, type Followup, type TrackedItem } from "./tracking";
 
 /**
@@ -50,3 +52,39 @@ export function useAdminData() {
 }
 
 export type AdminData = ReturnType<typeof useAdminData>;
+
+/**
+ * A PMU's own sheet, worked out the way the admin's pages work it out, so the PMU can see how its items look to the admin.
+ * Nothing the admin has written (follow-up notes, history) is part of this; it comes only from the PMU's own sheet.
+ */
+export function usePmuTracking(pmu: PmuId, active: boolean) {
+  const [entry, setEntry] = useState<Entry | null>(null);
+  const [failed, setFailed] = useState<Error | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const { weeks } = await api<{ weeks: string[] }>(`/api/pmus/${pmu}/weeks`);
+      const latest = weeks[0] ? (await api<{ week: Week }>(`/api/pmus/${pmu}/weeks/${weeks[0]}`)).week : null;
+      setEntry({ pmu, weekCount: weeks.length, latest, openComments: 0 });
+      setFailed(null);
+    } catch (err) {
+      setFailed(err instanceof Error ? err : new Error("Couldn't load your sheet."));
+    }
+  }, [pmu]);
+
+  useEffect(() => {
+    if (!active) return;
+    void refresh();
+    const tick = () => document.visibilityState === "visible" && void refresh();
+    const timer = window.setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [active, refresh]);
+
+  const today = todayISO();
+  const items = useMemo<TrackedItem[]>(() => (entry ? trackedItems([entry], [], today) : []), [entry, today]);
+  return { items, today, loaded: entry !== null, failed };
+}

@@ -5,6 +5,7 @@ import { navigate, usePath } from "./lib/router";
 import { canAccess, homePath, isPmuId, PMUS, type User } from "./lib/users";
 import { LoginPage } from "./pages/login";
 import { AdminArea } from "./pages/admin";
+import { PmuAdminView, PmuTabs } from "./pages/pmu-admin-view";
 import { TrackerPage } from "./pages/tracker";
 
 type Session = { status: "loading" } | { status: "out" } | { status: "in"; user: User };
@@ -39,6 +40,7 @@ export function App() {
 
   // Sends people to a page they may open.
   const segment = path.split("/")[1] ?? "";
+  const onAdminView = path.split("/")[2] === "admin-view";
   const target =
     session.status === "out"
       ? path === "/login"
@@ -75,7 +77,20 @@ export function App() {
 
   return (
     <Shell user={session.user} path={path} onSignOut={signOut}>
-      {segment === "overview" ? <AdminArea path={path} /> : isPmuId(segment) ? <TrackerPage key={segment} pmu={segment} user={session.user} /> : null}
+      {segment === "overview" ? (
+        <AdminArea path={path} />
+      ) : isPmuId(segment) && session.user.pmu ? (
+        <>
+          <PmuTabs pmu={segment} view={onAdminView ? "admin" : "sheet"} />
+          {/* The sheet stays mounted behind the other page, so changes still being saved aren't lost by switching. */}
+          <div hidden={onAdminView}>
+            <TrackerPage key={segment} pmu={segment} user={session.user} />
+          </div>
+          {onAdminView && <PmuAdminView pmu={segment} />}
+        </>
+      ) : isPmuId(segment) ? (
+        <TrackerPage key={segment} pmu={segment} user={session.user} />
+      ) : null}
     </Shell>
   );
 }

@@ -64,6 +64,7 @@ export function ItemCard({
   onOpen,
   onFollowedUp,
   showSection = true,
+  forPmu = false,
 }: {
   item: TrackedItem;
   today: string;
@@ -71,6 +72,8 @@ export function ItemCard({
   /** When given, the card has a one-tap "Followed up" button. */
   onFollowedUp?: () => void;
   showSection?: boolean;
+  /** Shown to a PMU: what the admin sees of the item, without the admin's own follow-up notes and buttons. */
+  forPmu?: boolean;
 }) {
   return (
     <article className="rounded-2xl border border-line bg-surface p-3.5 shadow-sm sm:p-4">
@@ -111,10 +114,14 @@ export function ItemCard({
 
       <p className="mt-2.5 text-xs leading-5">
         <UpdatedLabel item={item} today={today} />
-        <br />
-        <FollowupLabel item={item} today={today} />
+        {!forPmu && (
+          <>
+            <br />
+            <FollowupLabel item={item} today={today} />
+          </>
+        )}
       </p>
-      {item.follow?.note && <p className="mt-1 rounded-lg bg-accent-soft px-2.5 py-1.5 text-xs text-accent-ink">Note: {item.follow.note}</p>}
+      {!forPmu && item.follow?.note && <p className="mt-1 rounded-lg bg-accent-soft px-2.5 py-1.5 text-xs text-accent-ink">Note: {item.follow.note}</p>}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {onFollowedUp && (
@@ -122,9 +129,11 @@ export function ItemCard({
             <Check className="h-4 w-4" aria-hidden /> Followed up
           </button>
         )}
-        <button type="button" className={`${btn.secondary} min-h-10 px-3 text-sm`} onClick={onOpen}>
-          <CalendarClock className="h-4 w-4" aria-hidden /> Follow-up
-        </button>
+        {!forPmu && (
+          <button type="button" className={`${btn.secondary} min-h-10 px-3 text-sm`} onClick={onOpen}>
+            <CalendarClock className="h-4 w-4" aria-hidden /> Follow-up
+          </button>
+        )}
         <a
           href={openInSheet(item)}
           onClick={(event) => {

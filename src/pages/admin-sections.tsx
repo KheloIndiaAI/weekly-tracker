@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { FollowupSheet } from "@/components/followup-sheet";
-import { FollowupLabel, ItemCard, STALE_DAYS, TimelineChip, UpdatedLabel } from "@/components/item-card";
+import { FollowupLabel, ItemCard, openInSheet, STALE_DAYS, TimelineChip, UpdatedLabel } from "@/components/item-card";
 import { Empty, PmuBadge, PriorityChip, Segmented } from "@/components/ui";
 import { setQuery, navigate } from "@/lib/router";
 import { byUrgency, daysSinceUpdate, sectionsOf, type TrackedItem } from "@/lib/tracking";
 import { PMU_IDS, PMUS, type PmuId } from "@/lib/users";
-import type { AdminPageProps } from "./admin";
+import type { Followup, TrackedItem as Item } from "@/lib/tracking";
 
 type Filter = "all" | "overdue" | "soon" | "none" | "open" | "done" | "quiet";
 type Order = "urgency" | "sheet";
@@ -24,7 +24,14 @@ const FILTERS: { id: Filter; label: string; keep: (item: TrackedItem, today: str
 const clamp = "line-clamp-4 whitespace-pre-line";
 const plain = (text: string) => text.replace(/\*\*/g, "");
 
-export function SectionsPage({ data }: AdminPageProps) {
+export type SectionsData = { items: Item[]; today: string; saveFollowup?: (followup: Followup) => void };
+
+/**
+ * Every section as its own sheet. The admin sees all three PMUs; a PMU (`mode="pmu"`) sees its own sections laid out exactly
+ * as the admin sees them, without the admin's follow-up notes or controls.
+ */
+export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mode?: "admin" | "pmu" }) {
+  const forPmu = mode === "pmu";
   const { items, today } = data;
   const params = new URLSearchParams(window.location.search);
   const [pmu, setPmu] = useState<PmuId | "all">("all");
@@ -32,7 +39,13 @@ export function SectionsPage({ data }: AdminPageProps) {
   const [filter, setFilter] = useState<Filter>(() => (FILTERS.some((f) => f.id === params.get("filter")) ? (params.get("filter") as Filter) : "all"));
   const [order, setOrder] = useState<Order>("urgency");
   const [open, setOpen] = useState<string | null>(null);
-  const openItem = items.find((i) => i.key === open);
+  const openItem = forPmu ? undefined : items.find((i) => i.key === open);
+  // The admin opens the follow-up panel; a PMU goes to the row on its own sheet.
+  const openRow = (key: string) => {
+    const item = items.find((i) => i.key === key);
+    if (forPmu && item) navigate(openInSheet(item));
+    else setOpen(key);
+  };
 
   const sections = useMemo(() => sectionsOf(items).filter((s) => pmu === "all" || s.pmu === pmu), [items, pmu]);
   const current = sections.find((s) => s.key === picked) ?? sections[0];
@@ -53,11 +66,27 @@ export function SectionsPage({ data }: AdminPageProps) {
   return (
     <div className="space-y-4">
       <header>
-        <h1 className="text-2xl font-semibold tracking-tight">Sections</h1>
-        <p className="text-sm text-muted">Every section of every PMU as its own sheet, with each item&apos;s timeline and follow-up. The most pressing items come first.</p>
+        <h1 className="text-2xl font-semibold tracking-tight">{forPmu ? "How the admin sees your sections" : "Sections"}</h1>
+        <p className="text-sm text-muted">
+          {forPmu
+            ? "Each of your sections as its own sheet, laid out as the admin's dashboard shows it. It updates as you save changes."
+            : "Every section of every PMU as its own sheet, with each item's timeline and follow-up. The most pressing items come first."}
+        </p>
       </header>
 
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="PMU">
+      {forPmu && (
+        <aside className="rounded-xl border border-line bg-accent-soft/60 px-3.5 py-3 text-sm text-accent-ink">
+          <p className="font-semibold">What the admin watches</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+            <li>Overdue and due-within-3-days items are chased daily, and critical items too. Everything else is followed up weekly.</li>
+            <li>Open items with no due date show as &quot;No timeline&quot;. Add a due date or days to give them one.</li>
+            <li>An open item with no update for {STALE_DAYS} days or more is flagged. Saving a change to it clears the flag.</li>
+            <li>A row marked done (green or status Done) leaves the follow-up lists.</li>
+          </ul>
+        </aside>
+      )}
+
+      <div className={`${forPmu ? "hidden" : "flex"} flex-wrap items-center gap-2`} role="group" aria-label="PMU">
         {(["all", ...PMU_IDS] as const).map((id) => (
           <button
             key={id}
@@ -137,7 +166,7 @@ export function SectionsPage({ data }: AdminPageProps) {
                   }}
                   className="inline-flex min-h-9 items-center gap-1.5 text-sm font-semibold text-accent-ink underline underline-offset-2"
                 >
-                  <ExternalLink className="h-4 w-4" aria-hidden /> {PMUS[current.pmu].name}&apos;s sheet
+                  <ExternalLink className="h-4 w-4" aria-hidden /> {forPmu ? "Your sheet" : `${PMUS[current.pmu].name}'s sheet`}
                 </a>
               </div>
             </div>
@@ -149,7 +178,7 @@ export function SectionsPage({ data }: AdminPageProps) {
             <>
               <div className="grid grid-cols-1 gap-3 md:hidden">
                 {rows.map((item) => (
-                  <ItemCard key={item.key} item={item} today={today} showSection={false} onOpen={() => setOpen(item.key)} />
+                  <ItemCard key={item.key} item={item} today={today} showSection={false} forPmu={forPmu} onOpen={() => openRow(item.key)} />
                 ))}
               </div>
 
@@ -164,15 +193,15 @@ export function SectionsPage({ data }: AdminPageProps) {
                       <th className="w-[116px] px-3 py-2.5">Timeline</th>
                       <th className={`${tracker ? "w-[18%]" : "w-[24%]"} px-3 py-2.5`}>Status</th>
                       <th className={`${tracker ? "w-[15%]" : "w-[20%]"} px-3 py-2.5`}>Next steps</th>
-                      <th className="w-[17%] px-3 py-2.5">Updates and follow-up</th>
+                      <th className="w-[17%] px-3 py-2.5">{forPmu ? "Last update" : "Updates and follow-up"}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {rows.map((item) => (
-                      <tr key={item.key} className="cursor-pointer border-t border-line align-top hover:bg-raised/50" onClick={() => setOpen(item.key)}>
+                      <tr key={item.key} className="cursor-pointer border-t border-line align-top hover:bg-raised/50" onClick={() => openRow(item.key)}>
                         <td className="px-3 py-3 text-muted tabular-nums">{item.serial}</td>
                         <td className="px-3 py-3">
-                          <button type="button" className="text-left font-medium hover:underline" onClick={() => setOpen(item.key)}>
+                          <button type="button" className="text-left font-medium hover:underline" onClick={() => openRow(item.key)}>
                             {item.title || "(untitled)"}
                           </button>
                           {item.detail && <p className="mt-0.5 line-clamp-3 text-xs text-muted">{item.detail}</p>}
@@ -195,9 +224,13 @@ export function SectionsPage({ data }: AdminPageProps) {
                         </td>
                         <td className="px-3 py-3 text-xs leading-5">
                           <UpdatedLabel item={item} today={today} />
-                          <br />
-                          <FollowupLabel item={item} today={today} />
-                          {item.follow?.note && <p className="mt-1 line-clamp-2 text-accent-ink">{item.follow.note}</p>}
+                          {!forPmu && (
+                            <>
+                              <br />
+                              <FollowupLabel item={item} today={today} />
+                            </>
+                          )}
+                          {!forPmu && item.follow?.note && <p className="mt-1 line-clamp-2 text-accent-ink">{item.follow.note}</p>}
                         </td>
                       </tr>
                     ))}
@@ -209,7 +242,7 @@ export function SectionsPage({ data }: AdminPageProps) {
         </>
       )}
 
-      {openItem && <FollowupSheet item={openItem} today={today} onSaved={data.saveFollowup} onClose={() => setOpen(null)} />}
+      {openItem && data.saveFollowup && <FollowupSheet item={openItem} today={today} onSaved={data.saveFollowup} onClose={() => setOpen(null)} />}
     </div>
   );
 }
