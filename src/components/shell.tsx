@@ -3,6 +3,7 @@ import { LayoutDashboard, LogOut, Monitor, Moon, ShieldCheck, Sun } from "lucide
 import { navigate } from "@/lib/router";
 import { readTheme, saveTheme, watchTheme, type Theme } from "@/lib/theme";
 import { PMUS, pmusFor, type User } from "@/lib/users";
+import { InstallPrompt } from "./install-prompt";
 import { ToastProvider } from "./toast";
 import { btn, Logo, Menu, MenuItem, PmuBadge } from "./ui";
 
@@ -66,6 +67,7 @@ export function Shell({
 
   return (
     <ToastProvider>
+      <InstallPrompt />
       <header className="no-print sticky top-0 z-30 border-b border-line bg-surface/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-[1800px] items-center gap-3 px-3 sm:px-5">
           <Link href={links[0].href} className="flex items-center gap-2.5 font-semibold">
