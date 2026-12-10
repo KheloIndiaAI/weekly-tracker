@@ -36,6 +36,8 @@ export interface ViewProps {
   onEditCell?: (rowId: string, patch: Partial<RowFields>) => void;
   onOpenSection: (sectionId: string) => void;
   onAddRow: (sectionId: string) => void;
+  /** Phones: shrinks the text so every column fits the screen width. Taps open the whole row instead of editing in place. */
+  zoom?: number;
 }
 
 export function RichText({ text, className = "" }: { text: string; className?: string }) {
@@ -136,8 +138,33 @@ function useFlashScroll(flashId: string | null, root: HTMLElement | null) {
   }, [flashId, root]);
 }
 
+/** The least width (at normal text size) that keeps a short column's words whole when the table is shrunk. */
+const SHRUNK_MIN: Partial<Record<string, number>> = {
+  sno: 30,
+  days: 44,
+  priority: 62,
+  due: 74,
+  owner: 72,
+  responsibility: 74,
+  section: 70,
+  component: 74,
+};
+
+/** Column widths, as a share of the table, for a table shrunk to `across` layout pixels. */
+function shrunkWidths(columns: { key: string; width: number }[], across: number): number[] {
+  const total = columns.reduce((sum, c) => sum + c.width, 0);
+  const scale = across / total;
+  const fixed = columns.map((c) => ((SHRUNK_MIN[c.key] ?? 0) > c.width * scale ? SHRUNK_MIN[c.key]! : null));
+  const flexTotal = columns.reduce((sum, c, i) => (fixed[i] === null ? sum + c.width : sum), 0);
+  const left = Math.max(across - fixed.reduce<number>((sum, w) => sum + (w ?? 0), 0), 0);
+  return columns.map((c, i) => ((fixed[i] ?? (flexTotal ? (c.width / flexTotal) * left : 0)) / across) * 100);
+}
+
 export function SheetTable(props: ViewProps) {
   const { layout, sections } = props;
+  // `zoom` shrinks the whole table so it fits the screen without sideways scrolling, where the browser can do it.
+  const zoom = props.zoom && typeof CSS !== "undefined" && CSS.supports("zoom", "0.5") ? props.zoom : 1;
+  const shrunk = zoom !== 1;
   const columns = LAYOUT_COLUMNS[layout];
   const ref = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLTableSectionElement>(null);
@@ -146,7 +173,7 @@ export function SheetTable(props: ViewProps) {
   // Group bands stick just under the header row, whatever height it wraps to.
   useLayoutEffect(() => {
     const h = headRef.current?.getBoundingClientRect().height;
-    if (h && ref.current) ref.current.style.setProperty("--head-h", `${Math.round(h) - 1}px`);
+    if (h && ref.current) ref.current.style.setProperty("--head-h", `${Math.round(h / zoom) - 1}px`);
   });
 
   // Columns share the page width in the sheet's own proportions. While the sheet fits, the page itself scrolls
@@ -154,17 +181,22 @@ export function SheetTable(props: ViewProps) {
   const total = columns.reduce((sum, c) => sum + c.width, 0);
   const minWidth = Math.round(total * 0.72);
   const [fits, setFits] = useState(true);
+  const [across, setAcross] = useState(0);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const check = () => setFits(el.clientWidth >= minWidth);
+    const check = () => {
+      setFits(shrunk || el.clientWidth >= minWidth);
+      setAcross(Math.round(el.getBoundingClientRect().width / zoom));
+    };
     check();
     const observer = new ResizeObserver(check);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [minWidth]);
+  }, [minWidth, shrunk, zoom]);
+  const widths = shrunk && across > 0 ? shrunkWidths(columns, across) : null;
   const [active, setActive] = useState<{ rowId: string; cell: FillCell } | null>(null);
-  const inline = !props.readOnly && props.onEditCell ? props.onEditCell : null;
+  const inline = !props.readOnly && !shrunk && props.onEditCell ? props.onEditCell : null;
 
   const openOnKey = (rowId: string) => (event: React.KeyboardEvent) => {
     if (event.key === "Enter" || event.key === " ") {
@@ -174,11 +206,16 @@ export function SheetTable(props: ViewProps) {
   };
 
   return (
-    <div ref={ref} className={`sheet-scroll ${fits ? "fit" : "scroll"} rounded-xl border border-line bg-surface shadow-sm`}>
-      <table className={`sheet-table ${layout} w-full table-fixed`} style={{ minWidth: fits ? minWidth : Math.round(total * 0.9) }}>
+    <div
+      ref={ref}
+      className={`sheet-scroll ${fits ? "fit" : "scroll"} ${shrunk ? "shrunk" : ""} rounded-xl border border-line bg-surface shadow-sm`}
+      // The pinned header and group bands sit in the shrunk table's own units.
+      style={shrunk ? ({ zoom, "--stick-top": `calc((3.5rem + env(safe-area-inset-top)) / ${zoom})` } as React.CSSProperties) : undefined}
+    >
+      <table className={`sheet-table ${layout} w-full table-fixed`} style={{ minWidth: shrunk ? undefined : fits ? minWidth : Math.round(total * 0.9) }}>
         <colgroup>
-          {columns.map((c) => (
-            <col key={c.key} style={{ width: `${((c.width / total) * 100).toFixed(2)}%` }} />
+          {columns.map((c, index) => (
+            <col key={c.key} style={{ width: `${(widths ? widths[index] : (c.width / total) * 100).toFixed(2)}%` }} />
           ))}
         </colgroup>
         <thead ref={headRef}>
@@ -265,7 +302,7 @@ export function SheetTable(props: ViewProps) {
                       return (
                         <td
                           key={c.key}
-                          className={`cell text-center text-muted ${inline ? "row-handle" : ""}`}
+                          className={`cell whitespace-nowrap text-center text-muted ${inline ? "row-handle" : ""}`}
                           title={inline ? "Open the whole row" : undefined}
                         >
                           {cellContent(c.key, row, props)}

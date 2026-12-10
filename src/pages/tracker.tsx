@@ -58,6 +58,10 @@ type Filter = "all" | "open" | "done" | "overdue" | "commented" | Priority;
 type ViewMode = "sheet" | "cards";
 
 const VIEW_KEY = "view-mode";
+const PHONE_VIEW_KEY = "view-mode-phone";
+const ZOOM_KEY = "sheet-zoom";
+/** Text sizes for the whole-sheet view on phones, smallest first. */
+const ZOOMS = [0.4, 0.5, 0.62, 0.78];
 /** Per PMU: whether its own login last chose Edit or View. */
 const accessKey = (pmu: PmuId) => `access:${pmu}`;
 
@@ -120,11 +124,18 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   const [flashId, setFlashId] = useState<string | null>(null);
   const [query, setQueryText] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 767px)").matches);
+  // Phones remember their own choice, and start on the whole sheet fitted to the screen.
+  const viewKey = narrow ? PHONE_VIEW_KEY : VIEW_KEY;
   const [view, setView] = useState<ViewMode | null>(() => {
-    const saved = localStorage.getItem(VIEW_KEY);
+    const saved = localStorage.getItem(window.matchMedia("(max-width: 767px)").matches ? PHONE_VIEW_KEY : VIEW_KEY);
     return saved === "sheet" || saved === "cards" ? saved : null;
   });
-  const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 767px)").matches);
+  const [zoom, setZoom] = useState(() => {
+    const saved = Number(localStorage.getItem(ZOOM_KEY));
+    // Wider sheets start smaller, so more of the columns have room.
+    return ZOOMS.includes(saved) ? saved : PMUS[pmu].layout === "tracker" ? 0.4 : 0.5;
+  });
   const [access, setAccess] = useState<"edit" | "view">(() =>
     editable && localStorage.getItem(accessKey(pmu)) !== "view" ? "edit" : "view"
   );
@@ -142,7 +153,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
   }, []);
-  const mode: ViewMode = view ?? (narrow ? "cards" : "sheet");
+  const mode: ViewMode = view ?? "sheet";
 
   const flash = (id: string) => {
     setFlashId(id);
@@ -829,7 +840,7 @@ ${update.status}`;
               value={mode}
               onChange={(value) => {
                 setView(value);
-                localStorage.setItem(VIEW_KEY, value);
+                localStorage.setItem(viewKey, value);
               }}
               options={[
                 { value: "sheet", label: <><SheetIcon className="h-4 w-4" aria-hidden /> <span className="max-sm:sr-only">Sheet</span></>, title: "Spreadsheet view" },
@@ -867,7 +878,34 @@ ${update.status}`;
           ) : (
             <>
               <div className={`screen-sheet ${mode === "sheet" ? "" : "hidden"}`}>
+                {narrow && (
+                  <div className="no-print mb-2 flex items-center justify-between gap-2 text-xs text-muted">
+                    <span>Whole sheet. Tap a row to open it.</span>
+                    <span className="inline-flex items-center gap-1" role="group" aria-label="Text size">
+                      {[-1, 1].map((step) => {
+                        const next = ZOOMS[ZOOMS.indexOf(zoom) + step];
+                        return (
+                          <button
+                            key={step}
+                            type="button"
+                            disabled={next === undefined}
+                            aria-label={step < 0 ? "Smaller text" : "Larger text"}
+                            className="inline-flex h-9 min-w-11 items-center justify-center rounded-lg border border-line bg-surface px-2 text-sm font-semibold text-ink disabled:opacity-40"
+                            onClick={() => {
+                              if (next === undefined) return;
+                              setZoom(next);
+                              localStorage.setItem(ZOOM_KEY, String(next));
+                            }}
+                          >
+                            {step < 0 ? "A−" : "A+"}
+                          </button>
+                        );
+                      })}
+                    </span>
+                  </div>
+                )}
                 <SheetTable
+                  zoom={narrow ? zoom : undefined}
                   layout={layout}
                   weekOf={week.weekOf}
                   today={today}

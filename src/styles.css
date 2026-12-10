@@ -213,6 +213,10 @@ summary {
 .sheet-table tr > :first-child {
   border-left: 1px solid var(--c-grid);
 }
+.sheet-scroll.shrunk .sheet-table th,
+.sheet-scroll.shrunk .sheet-table td {
+  padding-inline: 3px;
+}
 .sheet-table thead th {
   position: sticky;
   top: var(--stick-top, 0px);
