@@ -4,7 +4,9 @@ import { navigate } from "@/lib/router";
 import { readTheme, saveTheme, watchTheme, type Theme } from "@/lib/theme";
 import { PMUS, pmusFor, type User } from "@/lib/users";
 import { isInstalled, requestInstall } from "@/lib/install";
+import { GlobalSearch } from "./global-search";
 import { InstallPrompt } from "./install-prompt";
+import { NotificationBell } from "./notification-bell";
 import { ToastProvider } from "./toast";
 import { btn, Logo, Menu, MenuItem, PmuBadge } from "./ui";
 
@@ -71,19 +73,19 @@ export function Shell({
       <InstallPrompt />
       <header className="no-print sticky top-0 z-30 border-b border-line bg-surface/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-[1800px] items-center gap-3 px-3 sm:px-5">
-          <Link href={links[0].href} className="flex items-center gap-2.5 font-semibold">
+          <Link href={links[0].href} className="flex shrink-0 items-center gap-2.5 whitespace-nowrap font-semibold">
             <Logo className="h-8 w-8" />
-            <span className="hidden sm:inline">Weekly Tracker</span>
+            <span className="hidden sm:inline">Activity Tracker</span>
           </Link>
 
           {showTabs && (
-            <nav aria-label="PMUs" className="ml-3 hidden items-center gap-1 md:flex">
+            <nav aria-label="PMUs" className="ml-3 hidden shrink-0 items-center gap-1 md:flex">
               {links.map((link) => (
                 <Link
                   key={link.href}
                   href={link.href}
                   aria-current={pathname === link.href || (link.href === "/overview" && pathname.startsWith("/overview/")) ? "page" : undefined}
-                  className="flex min-h-9 items-center gap-2 rounded-lg px-3 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-ink aria-[current=page]:bg-accent-soft aria-[current=page]:text-accent-ink"
+                  className="flex min-h-9 items-center gap-2 whitespace-nowrap rounded-lg px-3 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-ink aria-[current=page]:bg-accent-soft aria-[current=page]:text-accent-ink"
                 >
                   {link.badge}
                   {link.label}
@@ -92,7 +94,9 @@ export function Shell({
             </nav>
           )}
 
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex min-w-0 items-center justify-end gap-1">
+            {!user.pmu && <GlobalSearch />}
+            <NotificationBell pmu={user.pmu} />
             <ThemeButton />
             <Menu
               className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm font-medium hover:bg-raised"

@@ -1,36 +1,27 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { CalendarClock, Maximize2, MessageSquare, Pencil, Plus } from "lucide-react";
+import { Maximize2, Pencil, Plus } from "lucide-react";
 import { InlineCell } from "./inline-cell";
-import { cellKey, type CommentIndex } from "@/lib/comments";
-import { formatDay, formatSheetDate } from "@/lib/dates";
+import { PriorityMark, StarButton } from "./priority";
+import type { PagedSection } from "@/lib/paging";
 import { toRuns } from "@/lib/richtext";
-import {
-  dueDateOf,
-  dueTone,
-  LAYOUT_COLUMNS,
-  SECTION_NAME,
-  type ColumnKey,
-  type DueTone,
-  type FillCell,
-  type Row,
-  type RowFields,
-  type Section,
-} from "@/lib/sheet";
+import { isDone, LAYOUT_COLUMNS, SECTION_NAME, type ColumnDef, type ColumnKey, type FillCell, type Row, type RowFields, type Section } from "@/lib/sheet";
 import type { Layout } from "@/lib/users";
-import { PriorityChip } from "./ui";
 
 export interface ViewProps {
   layout: Layout;
-  weekOf: string;
-  today: string;
-  sections: Section[];
+  sections: PagedSection[];
+  /** Each group's colour class, by name. */
+  tones: ReadonlyMap<string, string>;
+  /** Today's priorities, on the latest week only. `toggle` is the admin's: without it the stars only show. */
+  star?: { marked: ReadonlySet<string>; toggle?: (rowId: string) => void };
   serial: Map<string, number>;
   filtered: boolean;
   flashId: string | null;
   /** Hides everything that edits: add buttons, group tools. */
   readOnly: boolean;
-  notes: CommentIndex;
-  /** cell is the column tapped, so its comments can open straight away. */
+  /** What goes in the Comments column for a row. Left out when printing. */
+  commentColumn?: (rowId: string, compact: boolean) => ReactNode;
+  /** cell is the column tapped, so the opened row can start at it. */
   onOpenRow: (rowId: string, cell?: FillCell | null) => void;
   /** When given, clicking a cell edits just that cell in place. */
   onEditCell?: (rowId: string, patch: Partial<RowFields>) => void;
@@ -51,41 +42,13 @@ export function RichText({ text, className = "" }: { text: string; className?: s
 
 function fillClass(row: Row, key: FillCell): string {
   const fill = row.fills[key] ?? (row.highlight !== "none" ? row.highlight : null);
-  if (fill && fill !== "none") return `hl-${fill}`;
-  if (key === "priority" && row.priority) return `pr-${row.priority}`;
-  return "";
-}
-
-const DUE_TEXT: Record<DueTone, string> = {
-  overdue: "font-semibold text-danger",
-  soon: "font-semibold text-warn",
-  later: "",
-  done: "text-muted line-through decoration-1",
-  none: "",
-};
-
-function DueLabel({ row, weekOf, today, short = false }: { row: Row; weekOf: string; today: string; short?: boolean }) {
-  const due = dueDateOf(row, weekOf);
-  if (!due) return null;
-  const tone = dueTone(row, weekOf, today);
-  return (
-    <span className={DUE_TEXT[tone]}>
-      {short ? formatDay(due, true) : formatSheetDate(due)}
-      {tone === "overdue" && <span className="block text-[11px] font-semibold uppercase tracking-wide">Overdue</span>}
-    </span>
-  );
+  return fill && fill !== "none" ? `hl-${fill}` : "";
 }
 
 function cellContent(key: ColumnKey, row: Row, props: ViewProps): ReactNode {
   switch (key) {
     case "sno":
       return props.serial.get(row.id);
-    case "days":
-      return row.days;
-    case "priority":
-      return row.priority;
-    case "due":
-      return <DueLabel row={row} weekOf={props.weekOf} today={props.today} />;
     case "task":
       return <RichText text={row.task} className={row.text === "normal" ? "" : `tx-${row.text}`} />;
     case "component":
@@ -97,7 +60,44 @@ function cellContent(key: ColumnKey, row: Row, props: ViewProps): ReactNode {
   }
 }
 
-function SectionTools({ section, props, align = "center" }: { section: Section; props: ViewProps; align?: "center" | "end" }) {
+/** Whether a row has a star beside it: every open row for the admin, only the priorities for a PMU. */
+const hasStar = ({ star }: ViewProps, row: Row) => Boolean(star && !isDone(row) && (star.toggle || star.marked.has(row.id)));
+
+function RowStar({ row, props, className = "" }: { row: Row; props: ViewProps; className?: string }) {
+  const { star } = props;
+  // A finished task can't be a priority.
+  if (!star || !hasStar(props, row)) return null;
+  const { toggle } = star;
+  if (!toggle) {
+    return (
+      <span className={`no-print inline-flex h-6 w-6 shrink-0 items-center justify-center ${className}`}>
+        <PriorityMark />
+      </span>
+    );
+  }
+  const task = `row ${props.serial.get(row.id) ?? ""}`;
+  return <StarButton small marked={star.marked.has(row.id)} task={task} onToggle={() => toggle(row.id)} className={className} />;
+}
+
+type TableColumn = Omit<ColumnDef, "key"> & { key: ColumnKey | "comments"; min?: number };
+
+/** The screen's columns: the sheet's own, plus the Comments column. */
+function tableColumns({ layout, star, commentColumn }: ViewProps): TableColumn[] {
+  // The tracker's component names head their groups, as in the other sheets, so they take no column of their own.
+  // The number column is widened when a star sits beside each number.
+  const columns: TableColumn[] = LAYOUT_COLUMNS[layout]
+    .filter((c) => c.key !== "section")
+    .map((c) => (c.key === "sno" && star ? { ...c, width: c.width + 20, min: 52 } : { ...c }));
+  if (commentColumn) columns.push({ key: "comments", header: "Comments", width: 240, excel: 0 });
+  return columns;
+}
+
+const emptyText = (filtered: boolean) => (filtered ? "No matching rows." : "No rows yet.");
+
+/** The colour of a group. */
+const toneOf = (props: ViewProps, section: PagedSection): string => props.tones.get(section.component) || "";
+
+function SectionTools({ section, props, align = "center" }: { section: PagedSection; props: ViewProps; align?: "center" | "end" }) {
   const noun = SECTION_NAME[props.layout].toLowerCase();
   if (props.readOnly) return null;
   return (
@@ -130,31 +130,31 @@ function SectionTools({ section, props, align = "center" }: { section: Section; 
   );
 }
 
-function useFlashScroll(flashId: string | null, root: HTMLElement | null) {
+function useFlashScroll(flashId: string | null, root: HTMLElement | null, sections: PagedSection[]) {
   useLayoutEffect(() => {
     if (!flashId || !root) return;
     const el = root.querySelector<HTMLElement>(`[data-row="${flashId}"]`);
     el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [flashId, root]);
+    // Also when the rows change: a row on another page only appears once that page is showing.
+  }, [flashId, root, sections]);
 }
 
 /** The least width (at normal text size) that keeps a short column's words whole when the table is shrunk. */
 const SHRUNK_MIN: Partial<Record<string, number>> = {
   sno: 30,
-  days: 44,
-  priority: 62,
-  due: 74,
-  owner: 72,
+  comments: 44,
   responsibility: 74,
-  section: 70,
   component: 74,
 };
 
 /** Column widths, as a share of the table, for a table shrunk to `across` layout pixels. */
-function shrunkWidths(columns: { key: string; width: number }[], across: number): number[] {
+function shrunkWidths(columns: { key: string; width: number; min?: number }[], across: number): number[] {
   const total = columns.reduce((sum, c) => sum + c.width, 0);
   const scale = across / total;
-  const fixed = columns.map((c) => ((SHRUNK_MIN[c.key] ?? 0) > c.width * scale ? SHRUNK_MIN[c.key]! : null));
+  const fixed = columns.map((c) => {
+    const min = c.min ?? SHRUNK_MIN[c.key] ?? 0;
+    return min > c.width * scale ? min : null;
+  });
   const flexTotal = columns.reduce((sum, c, i) => (fixed[i] === null ? sum + c.width : sum), 0);
   const left = Math.max(across - fixed.reduce<number>((sum, w) => sum + (w ?? 0), 0), 0);
   return columns.map((c, i) => ((fixed[i] ?? (flexTotal ? (c.width / flexTotal) * left : 0)) / across) * 100);
@@ -165,10 +165,10 @@ export function SheetTable(props: ViewProps) {
   // `zoom` shrinks the whole table so it fits the screen without sideways scrolling, where the browser can do it.
   const zoom = props.zoom && typeof CSS !== "undefined" && CSS.supports("zoom", "0.5") ? props.zoom : 1;
   const shrunk = zoom !== 1;
-  const columns = LAYOUT_COLUMNS[layout];
+  const columns = tableColumns(props);
   const ref = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLTableSectionElement>(null);
-  useFlashScroll(props.flashId, ref.current);
+  useFlashScroll(props.flashId, ref.current, sections);
 
   // Group bands stick just under the header row, whatever height it wraps to.
   useLayoutEffect(() => {
@@ -179,7 +179,8 @@ export function SheetTable(props: ViewProps) {
   // Columns share the page width in the sheet's own proportions. While the sheet fits, the page itself scrolls
   // and the header row stays pinned under the top bar; only a narrower window gets a scroll box of its own.
   const total = columns.reduce((sum, c) => sum + c.width, 0);
-  const minWidth = Math.round(total * 0.72);
+  // The Comments column doesn't count towards it: the sheet tightens to keep that column on screen.
+  const minWidth = Math.round(columns.reduce((sum, c) => (c.key === "comments" ? sum : sum + c.width), 0) * 0.72);
   const [fits, setFits] = useState(true);
   const [across, setAcross] = useState(0);
   useLayoutEffect(() => {
@@ -215,7 +216,8 @@ export function SheetTable(props: ViewProps) {
       <table className={`sheet-table ${layout} w-full table-fixed`} style={{ minWidth: shrunk ? undefined : fits ? minWidth : Math.round(total * 0.9) }}>
         <colgroup>
           {columns.map((c, index) => (
-            <col key={c.key} style={{ width: `${(widths ? widths[index] : (c.width / total) * 100).toFixed(2)}%` }} />
+            // A star and a two-figure number have to sit side by side, however narrow the screen.
+            <col key={c.key} style={{ width: !widths && c.key === "sno" && props.star ? "3.75rem" : `${(widths ? widths[index] : (c.width / total) * 100).toFixed(2)}%` }} />
           ))}
         </colgroup>
         <thead ref={headRef}>
@@ -228,30 +230,20 @@ export function SheetTable(props: ViewProps) {
           </tr>
         </thead>
         <tbody>
-          {sections.map((section) => (
+          {sections.map((section, at) => (
             <Fragment key={section.id}>
-              {layout === "activity" && (
-                <tr>
-                  <td colSpan={columns.length} className="band">
-                    <span className="inline-flex items-center gap-3">
-                      <RichText text={section.component} />
-                      <SectionTools section={section} props={props} />
-                    </span>
-                  </td>
-                </tr>
-              )}
+              <tr className={toneOf(props, section) ? `toned ${toneOf(props, section)}` : ""}>
+                <td colSpan={columns.length} className="band">
+                  <span className="inline-flex items-center gap-3">
+                    <RichText text={section.component} />
+                    <SectionTools section={section} props={props} />
+                  </span>
+                </td>
+              </tr>
               {section.rows.length === 0 && (
-                <tr>
-                  {layout === "tracker" && (
-                    <td className="bg-component text-center font-semibold" colSpan={2}>
-                      {section.component}
-                      <div className="mt-1">
-                        <SectionTools section={section} props={props} />
-                      </div>
-                    </td>
-                  )}
-                  <td colSpan={layout === "tracker" ? columns.length - 2 : columns.length} className="text-center text-sm text-muted">
-                    {props.filtered ? "No matching rows." : "No rows yet."}{" "}
+                <tr className={`toned tone-end ${toneOf(props, section)}`}>
+                  <td colSpan={columns.length} className="text-center text-sm text-muted">
+                    {emptyText(props.filtered)}{" "}
                     {!props.filtered && !props.readOnly && (
                       <button type="button" className="no-print font-semibold text-accent-ink underline" onClick={() => props.onAddRow(section.id)}>
                         Add one
@@ -264,7 +256,7 @@ export function SheetTable(props: ViewProps) {
                 <tr
                   key={row.id}
                   data-row={row.id}
-                  className={`task-row ${props.flashId === row.id ? "flash" : ""}`}
+                  className={`task-row toned ${toneOf(props, section)} ${i === section.rows.length - 1 ? "tone-end" : ""} ${props.flashId === row.id ? "flash" : ""}`}
                   tabIndex={0}
                   onClick={(event) => {
                     const td = (event.target as HTMLElement).closest("td");
@@ -279,62 +271,44 @@ export function SheetTable(props: ViewProps) {
                   }}
                 >
                   {columns.map((c) => {
-                    if (c.key === "section") {
-                      return i === 0 ? (
-                        <td
-                          key={c.key}
-                          rowSpan={section.rows.length}
-                          className="bg-component text-center font-semibold"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            props.onOpenSection(section.id);
-                          }}
-                        >
-                          <RichText text={section.component} />
-                          <div className="mt-2">
-                            <SectionTools section={section} props={props} />
-                          </div>
+                    if (c.key === "comments") {
+                      return (
+                        // Clicks and keys here belong to the comments, not to the row.
+                        <td key={c.key} className="comments-cell" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+                          {props.commentColumn?.(row.id, shrunk)}
                         </td>
-                      ) : null;
+                      );
                     }
                     if (c.key === "sno") {
-                      const open = props.notes.openByRow.get(row.id) ?? 0;
                       return (
                         <td
                           key={c.key}
                           className={`cell whitespace-nowrap text-center text-muted ${inline ? "row-handle" : ""}`}
                           title={inline ? "Open the whole row" : undefined}
                         >
-                          {cellContent(c.key, row, props)}
+                          <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
+                            {/* A row without a star keeps its space, so the numbers stay in line. */}
+                            {props.star && !hasStar(props, row) ? <span className="w-6" aria-hidden /> : <RowStar row={row} props={props} />}
+                            {cellContent(c.key, row, props)}
+                          </span>
                           {inline && <Maximize2 className="no-print row-handle-icon mx-auto mt-1 h-3.5 w-3.5" aria-hidden />}
-                          {open > 0 && (
-                            <span
-                              className="no-print mx-auto mt-1 flex w-fit items-center gap-0.5 rounded-full bg-warn-soft px-1.5 text-[11px] font-semibold text-warn"
-                              title={`${open} open comment${open === 1 ? "" : "s"}`}
-                            >
-                              <MessageSquare className="h-3 w-3" aria-hidden />
-                              {open}
-                            </span>
-                          )}
                         </td>
                       );
                     }
-                    const noted = props.notes.openCells.has(cellKey(row.id, c.key as FillCell));
                     if (inline && active?.rowId === row.id && active.cell === c.key) {
                       return (
                         <td key={c.key} data-cell={c.key} className={`cell editing ${fillClass(row, c.key as FillCell)}`}>
                           <InlineCell
                             row={row}
                             cell={c.key as FillCell}
-                            weekOf={props.weekOf}
                             onSave={(patch) => {
                               setActive(null);
                               inline(row.id, patch);
                             }}
                             onCancel={() => setActive(null)}
-                            onOpenRow={(cell) => {
+                            onOpenRow={() => {
                               setActive(null);
-                              props.onOpenRow(row.id, cell ?? undefined);
+                              props.onOpenRow(row.id);
                             }}
                           />
                         </td>
@@ -344,8 +318,8 @@ export function SheetTable(props: ViewProps) {
                       <td
                         key={c.key}
                         data-cell={c.key}
-                        className={`cell ${c.center ? "text-center" : ""} ${fillClass(row, c.key as FillCell)} ${noted ? "has-note" : ""} ${inline ? "editable" : ""}`}
-                        title={noted ? "Has comments" : inline ? "Click to edit" : undefined}
+                        className={`cell ${c.center ? "text-center" : ""} ${fillClass(row, c.key as FillCell)} ${inline ? "editable" : ""}`}
+                        title={inline ? "Click to edit" : undefined}
                       >
                         {cellContent(c.key, row, props)}
                       </td>
@@ -376,54 +350,43 @@ function CardBlock({ title, text, fill }: { title: string; text: string; fill: s
 export function SheetCards(props: ViewProps) {
   const { layout, sections } = props;
   const ref = useRef<HTMLDivElement>(null);
-  useFlashScroll(props.flashId, ref.current);
+  useFlashScroll(props.flashId, ref.current, sections);
   const tracker = layout === "tracker";
 
   return (
     <div ref={ref} className="space-y-5">
       {sections.map((section) => (
         <section key={section.id} aria-label={section.component}>
-          <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 -mx-3 mb-2 flex items-center gap-2 border-b border-line bg-page/95 px-3 py-2 backdrop-blur sm:-mx-5 sm:px-5">
-            <h2 className="min-w-0 flex-1 text-sm font-semibold leading-snug">
+          <div
+            className={`sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 -mx-3 mb-2 flex items-center gap-2 border-b border-line bg-page/95 px-3 py-2 backdrop-blur sm:-mx-5 sm:px-5 ${toneOf(props, section) ? `${toneOf(props, section)} tone-heading` : ""}`}
+          >
+            <h2 className={`min-w-0 flex-1 text-sm font-semibold leading-snug ${toneOf(props, section) ? "tone-name" : ""}`}>
               <RichText text={section.component} />
-              <span className="ml-1.5 font-normal text-muted">· {section.rows.length}</span>
+              <span className="ml-1.5 font-normal text-muted">· {section.total ?? section.rows.length}</span>
             </h2>
             <SectionTools section={section} props={props} align="end" />
           </div>
           {section.rows.length === 0 && (
             <p className="rounded-xl border border-dashed border-line-strong px-3 py-4 text-center text-sm text-muted">
-              {props.filtered ? "No matching rows." : "No rows yet."}
+              {emptyText(props.filtered)}
             </p>
           )}
           <ul className="space-y-2.5">
             {section.rows.map((row) => {
               const fill = row.highlight !== "none" ? `hl-${row.highlight}` : "bg-surface";
-              const due = dueDateOf(row, props.weekOf);
               return (
-                <li key={row.id} data-row={row.id}>
+                <li key={row.id} data-row={row.id} className="relative">
+                  <RowStar row={row} props={props} className="absolute left-2 top-3" />
                   <button
                     type="button"
                     onClick={() => props.onOpenRow(row.id)}
-                    className={`${fill} ${props.flashId === row.id ? "flash" : ""} block w-full rounded-2xl border border-line p-3.5 text-left shadow-sm transition-transform active:scale-[0.99]`}
+                    className={`${fill} ${toneOf(props, section)} tone-card ${props.flashId === row.id ? "flash" : ""} block w-full rounded-2xl border border-line p-3.5 text-left shadow-sm transition-transform active:scale-[0.99]`}
                   >
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <div className={`flex min-h-5 flex-wrap items-center gap-1.5 text-xs ${hasStar(props, row) ? "pl-6" : ""}`}>
                       <span className="font-semibold text-muted">#{props.serial.get(row.id)}</span>
-                      {(props.notes.openByRow.get(row.id) ?? 0) > 0 && (
-                        <span className="no-print inline-flex items-center gap-0.5 rounded-full bg-warn-soft px-1.5 py-0.5 font-semibold text-warn">
-                          <MessageSquare className="h-3 w-3" aria-hidden />
-                          {props.notes.openByRow.get(row.id)}
-                        </span>
-                      )}
                       {!tracker && row.component && (
                         <span className={`rounded-md px-1.5 py-0.5 font-semibold ${fillClass(row, "component") || "bg-raised"}`}>
                           <RichText text={row.component} />
-                        </span>
-                      )}
-                      <PriorityChip priority={row.priority} />
-                      {due && (
-                        <span className="ml-auto inline-flex items-center gap-1 rounded-md bg-surface/70 px-1.5 py-0.5">
-                          <CalendarClock className="h-3.5 w-3.5 text-muted" aria-hidden />
-                          <DueLabel row={row} weekOf={props.weekOf} today={props.today} short />
                         </span>
                       )}
                     </div>
@@ -432,9 +395,7 @@ export function SheetCards(props: ViewProps) {
                         <RichText text={row.task} className={row.text === "normal" ? "font-medium" : `tx-${row.text}`} />
                       </p>
                     )}
-                    {tracker && (row.owner || row.responsibility) && (
-                      <p className="mt-1.5 text-xs text-muted">{[row.owner, row.responsibility].filter(Boolean).join(" · ")}</p>
-                    )}
+                    {tracker && row.responsibility && <p className="mt-1.5 text-xs text-muted">{row.responsibility}</p>}
                     {(row.status || row.nextSteps) && (
                       <div className="mt-2.5 grid gap-2">
                         <CardBlock title={tracker ? "Status" : "Status (as on date)"} text={row.status} fill={fillClass(row, "status")} />
@@ -442,6 +403,7 @@ export function SheetCards(props: ViewProps) {
                       </div>
                     )}
                   </button>
+                  {props.commentColumn && <div className="mt-1">{props.commentColumn(row.id, false)}</div>}
                 </li>
               );
             })}

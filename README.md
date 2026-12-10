@@ -1,16 +1,22 @@
-# Weekly Tracker
+# Activity Tracker
 
-A weekly priority tracker for three PMUs — **SGM**, **NSDF** and **Khelo India** — that looks and prints like their Excel sheets and edits like a doc.
+An activity tracker for three PMUs — **SGM**, **NSDF** and **Khelo India** — that looks and prints like their Excel sheets and edits like a doc.
 
-- **Khelo India** uses the action-tracker layout: components as merged cells, priority colours, expected completion worked out from the week date (`week date + days − 1`, as in the Excel formula).
+- **Khelo India** uses the action-tracker layout: components as merged cells, with a task, the officer or team responsible, status and next steps on each row.
 - **SGM** and **NSDF** use the priority-activity-list layout: group bands across the sheet, a component per row, status and next step.
 - Tap a row to edit it in a side panel (desktop) or bottom sheet (phone). Changes save as you go, with undo for deletes.
-- Formatting: whole-row colour, single-cell colour, bold words, and red/blue/bold task text — all kept on Excel import and export.
+- Formatting: whole-row colour, single-cell colour, bold words, and red/blue/bold task text — all kept on Excel import and export, and read from PDF uploads.
+- The Khelo India login can show one officer's or team's rows, from the list beside the search box. Cells naming several people count for each of them.
+- Each group (component) has its own colour on its heading and down the sides of its rows, so groups are easy to tell apart.
 - Each week is its own sheet. Start a new week by carrying rows over (optionally leaving out finished ones).
-- Import `.xlsx`, download `.xlsx`, or print / save as PDF (A4 landscape).
+- Import `.xlsx`, download `.xlsx`, or print / save as PDF (A4 landscape). An upload is saved as the week it is made in (the date can be changed before importing).
+- Long lists are split into pages (10, 25 or 50 rows on the sheet, Sections and Follow-ups); printing always includes every row.
 - **Installable app (PWA)**: opens full screen from the home screen or desktop. The install prompt is shown one time only (Chrome, Edge, Android; iPhone gets Share → Add to Home Screen instructions) and never once installed. The service worker (`public/sw.js`) keeps only the app's own files, never sheet data. Icons come from `node scripts/make-icons.mjs`.
-- **Admin tracking** (super admin only): the Overview has three pages. *Dashboard* shows today's counts, what the PMUs just changed, and every section at a glance. *Follow-ups* is the daily and weekly list of what to chase: critical, overdue or soon-due items are daily, the rest weekly (or set per item). "Followed up" logs it with a note and moves the item to its next date. *Sections* gives every section of every PMU its own tab with each item's timeline, last update and follow-up. Rows are stamped when a PMU saves them, so quiet items show "No update for N days". Follow-ups live in their own D1 tables (migration `0003`), apart from the PMUs' sheets. Each PMU also has a *How admin sees it* tab (`/<pmu>/admin-view`): its own sections laid out the way the admin's Sections page shows them, built from its own sheet, with the admin's follow-up dates (last and next, and how often) and the notes the admin wrote on its own items, including earlier ones (`GET /api/pmus/:pmu/followups`). It never shows who wrote a note, and the follow-up controls stay admin-only. The admin's follow-up panel says that the notes are visible to the PMU.
-- **Add from note**: type or paste a note, record audio, or drop an audio file, and the AI adds new rows (new groups included) and updates the status, next steps (and on the tracker owner, priority, date) of rows already on the sheet. Undo takes it all back. Needs the `GROQ_API_KEY` secret; audio and text go to Groq and recordings aren't kept.
+- **Admin tracking** (super admin only): the Overview has three pages. *Dashboard* shows today's priorities and every section at a glance. *Follow-ups* is the daily and weekly list of what to chase: items are weekly unless set to daily. "Followed up" logs it with a note and moves the item to its next date. *Sections* gives every section of every PMU its own tab with each item's last update and follow-up. Rows are stamped when a PMU saves them, so quiet items show "No update for N days". Follow-ups live in their own D1 tables (migration `0003`), apart from the PMUs' sheets. Each PMU also has a *How admin sees it* tab (`/<pmu>/admin-view`): its own sections laid out the way the admin's Sections page shows them, built from its own sheet, with the admin's follow-up dates (last and next, and how often) and the notes the admin wrote on its own items, including earlier ones (`GET /api/pmus/:pmu/followups`). It never shows who wrote a note, and the follow-up controls stay admin-only. The admin's follow-up panel says that the notes are visible to the PMU.
+- **Comments and search**: every login has a *Comments* column on the right of the sheet showing each row's latest open comment; clicking it opens the whole conversation in a side panel. Comments are on whole rows; the super admin's are signed `JS`, the others carry the login's name. The column is left off printouts. The search in the super admin's top bar looks through the latest week of all three PMUs and opens the row that is picked.
+- **Today's priorities**: the super admin stars tasks (latest week only). A starred task stays where it is, with its star filled; the PMU sees the star too. *Priorities* filters the sheet and Sections to them, and the dashboard lists them. A task loses its star when it is marked done. Stored in its own D1 table (migration `0004`).
+- **Notifications**: every login has a bell in the top bar. A PMU hears what the super admin has newly done on its sheet (a priority, a comment or a follow-up note); the super admin hears what the PMUs comment. Opening the list clears the alert; each notification stays until it is dismissed with its cross or *Clear all*. Stored in its own D1 table (migrations `0005` to `0007`).
+- **Add from note**: type or paste a note, record audio, or drop an audio file, and the AI adds new rows (new groups included) and updates the status, next steps (and on the tracker the responsibility) of rows already on the sheet. Undo takes it all back. Needs the `GROQ_API_KEY` secret; audio and text go to Groq and recordings aren't kept.
 
 ## Users
 
@@ -35,9 +41,9 @@ npm run check        # type-check and tests
 
 ## Deploy
 
-Every push to `main` deploys automatically through GitHub Actions (`.github/workflows/deploy.yml`): tests, build, `wrangler deploy`. It uses two repository secrets: `CLOUDFLARE_API_TOKEN` (a token that can deploy only this Worker) and `CLOUDFLARE_ACCOUNT_ID`.
+Every push to `main` deploys automatically through GitHub Actions (`.github/workflows/deploy.yml`): tests, build, database migrations, `wrangler deploy`. It uses two repository secrets: `CLOUDFLARE_API_TOKEN` (a token that can deploy this Worker and edit its D1 database) and `CLOUDFLARE_ACCOUNT_ID`.
 
-Database schema changes are applied by hand (`npm run db:migrate:remote`) before pushing code that needs them. First-time setup:
+The workflow applies new files in `migrations/` to the live database before deploying. Migrations change the live database only; nothing from a local database is ever copied to it. First-time setup:
 
 ```sh
 npx wrangler secret put APP_PASSWORD
@@ -47,4 +53,5 @@ npm run db:migrate:remote
 npm run deploy
 ```
 
-The PMUs' sheets are not in this repository (it is public). Bring them in through **More → Import from Excel** in the app.
+The PMUs' sheets are not in this repository (it is public). Bring them in through **More → Import Excel or PDF** in the app.
+- A PDF must be saved or printed from Excel, Word or a browser, with cell borders, so its text can be read; scanned pages can't. It is read on the person's own device.

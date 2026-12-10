@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyOp, blankRow, carryForward, dueDateOf, dueTone, isDone, weekStats, type Section } from "./sheet";
+import { applyOp, blankRow, carryForward, cleanRow, isDone, weekStats, type Row, type Section } from "./sheet";
 
 const make = (): Section[] => [
   { id: "s1", component: "Infra", rows: [blankRow({ task: "a" }), blankRow({ task: "b" })] },
@@ -49,60 +49,30 @@ describe("applyOp", () => {
   });
 });
 
-describe("dates", () => {
-  it("works out the completion date the way the sheet's formula does", () => {
-    expect(dueDateOf({ days: 14, dueDate: null }, "2026-11-20")).toBe("2026-12-03");
-    expect(dueDateOf({ days: 14, dueDate: "2027-01-15" }, "2026-11-20")).toBe("2027-01-15");
-    expect(dueDateOf({ days: null, dueDate: null }, "2026-11-20")).toBeNull();
-  });
-
-  it("marks overdue rows unless they are done", () => {
-    const row = blankRow({ days: 1 });
-    expect(dueTone(row, "2026-11-20", "2026-11-25")).toBe("overdue");
-    expect(dueTone({ ...row, status: "Done" }, "2026-11-20", "2026-11-25")).toBe("done");
-    expect(dueTone({ ...row, days: 30 }, "2026-11-20", "2026-11-25")).toBe("later");
-  });
-
-  it("treats a green row or a Done status as finished", () => {
-    expect(isDone({ highlight: "green", status: "" })).toBe(true);
-    expect(isDone({ highlight: "none", status: "Completed on 3 Dec" })).toBe(true);
-    expect(isDone({ highlight: "none", status: "Not done yet" })).toBe(false);
-  });
+it("treats a green row or a Done status as finished", () => {
+  expect(isDone({ highlight: "green", status: "" })).toBe(true);
+  expect(isDone({ highlight: "none", status: "Completed on 3 Dec" })).toBe(true);
+  expect(isDone({ highlight: "none", status: "Not done yet" })).toBe(false);
 });
 
 describe("carryForward", () => {
-  it("keeps due dates and turns day counts into days left", () => {
-    const sections: Section[] = [
-      {
-        id: "s",
-        component: "X",
-        rows: [blankRow({ days: 14 }), blankRow({ days: 5, status: "Done" }), blankRow({ dueDate: "2027-01-15" })],
-      },
-    ];
-    const next = carryForward(sections, "2026-11-20", "2026-11-27", false);
-    expect(next[0].rows[0].days).toBe(7);
-    expect(dueDateOf(next[0].rows[0], "2026-11-27")).toBe("2026-12-03");
-    expect(next[0].rows[2].dueDate).toBe("2027-01-15");
-    expect(carryForward(sections, "2026-11-20", "2026-11-27", true)[0].rows).toHaveLength(2);
+  it("copies every row, or leaves out finished ones", () => {
+    const sections: Section[] = [{ id: "s", component: "X", rows: [blankRow({ task: "open" }), blankRow({ task: "finished", status: "Done" })] }];
+    expect(carryForward(sections, false)[0].rows.map((r) => r.task)).toEqual(["open", "finished"]);
+    expect(carryForward(sections, true)[0].rows.map((r) => r.task)).toEqual(["open"]);
   });
 });
 
-it("counts open work by priority", () => {
-  const sections: Section[] = [
-    {
-      id: "s",
-      component: "X",
-      rows: [
-        blankRow({ priority: "Critical", days: 1 }),
-        blankRow({ priority: "High", days: 30 }),
-        blankRow({ priority: "Critical", highlight: "green" }),
-      ],
-    },
-  ];
-  expect(weekStats({ sections, weekOf: "2026-11-20" }, "2026-11-25")).toEqual({
-    total: 3,
-    done: 1,
-    overdue: 1,
-    open: { Critical: 1, High: 1, Medium: 0, Low: 0 },
+describe("cleanRow", () => {
+  it("drops fields and cell colours the sheet no longer has, and keeps the rest", () => {
+    const stored = { ...blankRow({ task: "t", fills: { task: "red" } }), extra: 3, fills: { task: "red", gone: "blue" } } as unknown as Row;
+    const clean = cleanRow(stored);
+    expect(clean).toEqual({ ...blankRow({ task: "t", fills: { task: "red" } }), id: stored.id });
+    expect("extra" in clean).toBe(false);
   });
+});
+
+it("counts rows and finished rows", () => {
+  const sections: Section[] = [{ id: "s", component: "X", rows: [blankRow(), blankRow(), blankRow({ highlight: "green" })] }];
+  expect(weekStats({ sections })).toEqual({ total: 3, done: 1 });
 });

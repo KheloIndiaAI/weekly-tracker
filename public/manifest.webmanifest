@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Weekly Tracker",
+  "name": "Activity Tracker",
   "short_name": "Tracker",
-  "description": "Weekly priority tracker for SGM, NSDF and Khelo India.",
+  "description": "Activity tracker for SGM, NSDF and Khelo India.",
   "lang": "en",
   "start_url": "/",
   "scope": "/",

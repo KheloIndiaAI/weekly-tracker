@@ -3,7 +3,7 @@
 CREATE TABLE followups (
   pmu TEXT NOT NULL,
   row_id TEXT NOT NULL,
-  -- 'daily', 'weekly' or 'off'. Empty means: worked out from priority and due date.
+  -- 'daily', 'weekly' or 'off'. Empty means: the default, weekly.
   cadence TEXT,
   -- The date this item is next to be followed up.
   next_on TEXT,

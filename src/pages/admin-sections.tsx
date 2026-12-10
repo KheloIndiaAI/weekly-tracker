@@ -1,21 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { FollowupSheet } from "@/components/followup-sheet";
-import { FollowupLabel, FollowupNote, ItemCard, openInSheet, STALE_DAYS, TimelineChip, UpdatedLabel } from "@/components/item-card";
-import { Empty, PmuBadge, PriorityChip, Segmented } from "@/components/ui";
-import { setQuery, navigate } from "@/lib/router";
+import { Pagination, usePaging } from "@/components/pagination";
+import { PriorityMark, StarButton } from "@/components/priority";
+import { useToast } from "@/components/toast";
+import { FollowupLabel, FollowupNote, ItemCard, openInSheet, STALE_DAYS, StateChip, UpdatedLabel } from "@/components/item-card";
+import { Empty, PmuBadge, Segmented } from "@/components/ui";
+import { setQuery, navigate, useSearch } from "@/lib/router";
 import { byUrgency, daysSinceUpdate, sectionsOf, type TrackedItem } from "@/lib/tracking";
 import { PMU_IDS, PMUS, type PmuId } from "@/lib/users";
 import type { Followup, TrackedItem as Item } from "@/lib/tracking";
 
-type Filter = "all" | "overdue" | "soon" | "none" | "open" | "done" | "quiet";
+type Filter = "all" | "today" | "open" | "done" | "quiet";
 type Order = "urgency" | "sheet";
 
-const FILTERS: { id: Filter; label: string; keep: (item: TrackedItem, today: string) => boolean }[] = [
+const FILTERS: { id: Filter; label: string; keep: (item: TrackedItem, today: string, starred: ReadonlySet<string>) => boolean }[] = [
   { id: "all", label: "All", keep: () => true },
-  { id: "overdue", label: "Overdue", keep: (i) => !i.done && i.tone === "overdue" },
-  { id: "soon", label: "Due in 3 days", keep: (i) => !i.done && i.tone === "soon" },
-  { id: "none", label: "No timeline", keep: (i) => !i.done && i.tone === "none" },
+  { id: "today", label: "Priorities", keep: (i, _today, starred) => starred.has(i.key) },
   { id: "quiet", label: `No update for ${STALE_DAYS}+ days`, keep: (i, today) => !i.done && (daysSinceUpdate(i, today) ?? 0) >= STALE_DAYS },
   { id: "open", label: "Open", keep: (i) => !i.done },
   { id: "done", label: "Done", keep: (i) => i.done },
@@ -24,7 +25,16 @@ const FILTERS: { id: Filter; label: string; keep: (item: TrackedItem, today: str
 const clamp = "line-clamp-4 whitespace-pre-line";
 const plain = (text: string) => text.replace(/\*\*/g, "");
 
-export type SectionsData = { items: Item[]; today: string; saveFollowup?: (followup: Followup) => void };
+export type SectionsData = {
+  items: Item[];
+  today: string;
+  saveFollowup?: (followup: Followup) => void;
+  /** Keys of today's priorities. Only the admin can change them. */
+  starred?: ReadonlySet<string>;
+  toggleStar?: (item: Item) => Promise<void>;
+};
+
+const NONE: ReadonlySet<string> = new Set();
 
 /**
  * Every section as its own sheet. The admin sees all three PMUs; a PMU (`mode="pmu"`) sees its own sections laid out exactly
@@ -32,7 +42,10 @@ export type SectionsData = { items: Item[]; today: string; saveFollowup?: (follo
  */
 export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mode?: "admin" | "pmu" }) {
   const forPmu = mode === "pmu";
-  const { items, today } = data;
+  const { items, today, toggleStar } = data;
+  const starred = data.starred ?? NONE;
+  const { fail } = useToast();
+  const toggle = (item: Item) => void toggleStar?.(item).catch(fail);
   const params = new URLSearchParams(window.location.search);
   const [pmu, setPmu] = useState<PmuId | "all">("all");
   const [picked, setPicked] = useState<string | null>(params.get("s"));
@@ -47,6 +60,13 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
     else setOpen(key);
   };
 
+  // A notification can point at a section while this page is already open.
+  const search = useSearch();
+  useEffect(() => {
+    const wanted = new URLSearchParams(search).get("s");
+    if (wanted) setPicked(wanted);
+  }, [search]);
+
   const sections = useMemo(() => sectionsOf(items).filter((s) => pmu === "all" || s.pmu === pmu), [items, pmu]);
   const current = sections.find((s) => s.key === picked) ?? sections[0];
 
@@ -57,11 +77,13 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
   const inSection = useMemo(() => (current ? items.filter((i) => `${i.pmu}:${i.sectionId}` === current.key) : []), [items, current]);
   const rows = useMemo(() => {
     const keep = FILTERS.find((f) => f.id === filter)!.keep;
-    const list = inSection.filter((i) => keep(i, today));
-    return order === "urgency" ? [...list].sort(byUrgency) : list;
-  }, [inSection, filter, order, today]);
+    const list = inSection.filter((i) => keep(i, today, starred));
+    return [...list].sort((a, b) => (order === "urgency" ? byUrgency(a, b) : a.serial - b.serial));
+  }, [inSection, filter, order, today, starred]);
 
   const tracker = current ? PMUS[current.pmu].layout === "tracker" : false;
+  const paging = usePaging(rows.length, { storageKey: "sections", resetKey: [current?.key, filter, order].join("|") });
+  const pageRows = rows.slice(paging.start, paging.start + paging.size);
 
   return (
     <div className="space-y-4">
@@ -70,7 +92,7 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
         <p className="text-sm text-muted">
           {forPmu
             ? "Each of your sections as its own sheet, laid out as the admin's dashboard shows it. It updates as you save changes."
-            : "Every section of every PMU as its own sheet, with each item's timeline and follow-up. The most pressing items come first."}
+            : "Every section of every PMU as its own sheet, with each item's updates and follow-up."}
         </p>
       </header>
 
@@ -78,8 +100,7 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
         <aside className="rounded-xl border border-line bg-accent-soft/60 px-3.5 py-3 text-sm text-accent-ink">
           <p className="font-semibold">What the admin watches</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5">
-            <li>Overdue and due-within-3-days items are chased daily, and critical items too. Everything else is followed up weekly.</li>
-            <li>Open items with no due date show as &quot;No timeline&quot;. Add a due date or days to give them one.</li>
+            <li>Open items are followed up weekly, or daily when the admin sets them to daily.</li>
             <li>An open item with no update for {STALE_DAYS} days or more is flagged. Saving a change to it clears the flag.</li>
             <li>Each item shows when the admin last followed it up, when they will next, and what they noted.</li>
             <li>A row marked done (green or status Done) leaves the follow-up lists.</li>
@@ -122,7 +143,6 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
                 <PmuBadge pmu={s.pmu} size="sm" />
                 <span className="truncate">{s.section}</span>
                 <span className="rounded-full bg-raised px-1.5 text-xs leading-5 tabular-nums">{s.total}</span>
-                {s.overdue > 0 && <span className="rounded-full bg-danger-soft px-1.5 text-xs font-bold leading-5 tabular-nums text-danger" title={`${s.overdue} overdue`}>{s.overdue}</span>}
               </button>
             ))}
           </div>
@@ -131,7 +151,7 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter">
                 {FILTERS.map((f) => {
-                  const count = inSection.filter((i) => f.keep(i, today)).length;
+                  const count = inSection.filter((i) => f.keep(i, today, starred)).length;
                   return (
                     <button
                       key={f.id}
@@ -155,7 +175,7 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
                   value={order}
                   onChange={setOrder}
                   options={[
-                    { value: "urgency", label: "Most urgent first" },
+                    { value: "urgency", label: "Open first" },
                     { value: "sheet", label: "Sheet order" },
                   ]}
                 />
@@ -176,10 +196,19 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
           {rows.length === 0 ? (
             <Empty title="Nothing matches">Try another filter.</Empty>
           ) : (
-            <>
+            <div className="scroll-mt-20 space-y-3">
               <div className="grid grid-cols-1 gap-3 md:hidden">
-                {rows.map((item) => (
-                  <ItemCard key={item.key} item={item} today={today} showSection={false} forPmu={forPmu} onOpen={() => openRow(item.key)} />
+                {pageRows.map((item) => (
+                  <ItemCard
+                    key={item.key}
+                    item={item}
+                    today={today}
+                    showSection={false}
+                    forPmu={forPmu}
+                    onOpen={() => openRow(item.key)}
+                    star={forPmu || item.done ? undefined : { marked: starred.has(item.key), toggle: () => toggle(item) }}
+                    priority={forPmu && starred.has(item.key)}
+                  />
                 ))}
               </div>
 
@@ -187,35 +216,40 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
                 <table className="w-full min-w-[60rem] table-fixed border-collapse text-sm">
                   <thead>
                     <tr className="bg-raised text-left text-xs font-semibold uppercase tracking-wide text-muted">
-                      <th className="w-12 px-3 py-2.5">#</th>
-                      <th className={`${tracker ? "w-[19%]" : "w-[24%]"} px-3 py-2.5`}>{tracker ? "Task" : "Activity"}</th>
-                      {tracker && <th className="w-[13%] px-3 py-2.5">Owner / responsibility</th>}
-                      {tracker && <th className="w-[84px] px-3 py-2.5">Priority</th>}
-                      <th className="w-[116px] px-3 py-2.5">Timeline</th>
-                      <th className={`${tracker ? "w-[18%]" : "w-[24%]"} px-3 py-2.5`}>Status</th>
-                      <th className={`${tracker ? "w-[15%]" : "w-[20%]"} px-3 py-2.5`}>Next steps</th>
+                      <th className="w-16 px-3 py-2.5">#</th>
+                      <th className={`${tracker ? "w-[22%]" : "w-[24%]"} px-3 py-2.5`}>{tracker ? "Task" : "Activity"}</th>
+                      {tracker && <th className="w-[13%] px-3 py-2.5">Responsibility</th>}
+                      <th className="w-[84px] px-3 py-2.5">State</th>
+                      <th className={`${tracker ? "w-[20%]" : "w-[24%]"} px-3 py-2.5`}>Status</th>
+                      <th className={`${tracker ? "w-[17%]" : "w-[20%]"} px-3 py-2.5`}>Next steps</th>
                       <th className="w-[17%] px-3 py-2.5">Updates and follow-up</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map((item) => (
+                    {pageRows.map((item) => (
                       <tr key={item.key} className="cursor-pointer border-t border-line align-top hover:bg-raised/50" onClick={() => openRow(item.key)}>
-                        <td className="px-3 py-3 text-muted tabular-nums">{item.serial}</td>
+                        <td className="px-3 py-3 text-muted tabular-nums">
+                          <span className="inline-flex items-center gap-1">
+                            {/* Rows without a star keep its space, so the numbers stay in line. */}
+                            {forPmu ? (
+                              starred.has(item.key) ? <PriorityMark /> : starred.size > 0 && <span className="w-4" aria-hidden />
+                            ) : item.done ? (
+                              <span className="w-6" aria-hidden />
+                            ) : (
+                              <StarButton small marked={starred.has(item.key)} task={item.title} onToggle={() => toggle(item)} className="-my-0.5" />
+                            )}
+                            {item.serial}
+                          </span>
+                        </td>
                         <td className="px-3 py-3">
                           <button type="button" className="text-left font-medium hover:underline" onClick={() => openRow(item.key)}>
                             {item.title || "(untitled)"}
                           </button>
                           {item.detail && <p className="mt-0.5 line-clamp-3 text-xs text-muted">{item.detail}</p>}
                         </td>
-                        {tracker && <td className="px-3 py-3 text-xs text-muted">{[item.owner, item.responsibility].filter(Boolean).join(" · ")}</td>}
-                        {tracker && (
-                          <td className="px-3 py-3">
-                            <PriorityChip priority={item.priority} />
-                          </td>
-                        )}
+                        {tracker && <td className="px-3 py-3 text-xs text-muted">{item.responsibility}</td>}
                         <td className="px-3 py-3">
-                          <TimelineChip item={item} />
-                          {item.due && !item.done && <p className="mt-1 text-xs text-muted">{item.due.split("-").reverse().join("-")}</p>}
+                          <StateChip item={item} />
                         </td>
                         <td className="px-3 py-3">
                           <div className={clamp}>{plain(item.status)}</div>
@@ -234,7 +268,8 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
                   </tbody>
                 </table>
               </div>
-            </>
+              <Pagination paging={paging} />
+            </div>
           )}
         </>
       )}

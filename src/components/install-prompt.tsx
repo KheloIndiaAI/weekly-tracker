@@ -36,7 +36,7 @@ function Steps({ platform: kind, inApp }: { platform: Platform; inApp: boolean }
       </p>
     );
   }
-  return <p className="mt-0.5 text-sm text-muted">Click the install icon at the right end of the address bar, or open the browser menu and choose <strong>Install Weekly Tracker</strong>.</p>;
+  return <p className="mt-0.5 text-sm text-muted">Click the install icon at the right end of the address bar, or open the browser menu and choose <strong>Install Activity Tracker</strong>.</p>;
 }
 
 /**
@@ -107,7 +107,7 @@ export function InstallPrompt() {
   return (
     <div
       role="dialog"
-      aria-label="Install Weekly Tracker"
+      aria-label="Install Activity Tracker"
       className="no-print fixed inset-x-3 top-[calc(3.5rem+env(safe-area-inset-top)+0.5rem)] z-40 mx-auto max-w-md rounded-2xl border border-line bg-surface p-4 shadow-lg sm:left-auto sm:right-4"
     >
       <button type="button" className={`${btn.icon} absolute right-1 top-1 h-9 w-9`} aria-label="Close" onClick={() => setView(null)}>
@@ -116,7 +116,7 @@ export function InstallPrompt() {
       <div className="flex items-start gap-3 pr-8">
         <Logo className="h-11 w-11 shrink-0" />
         <div className="min-w-0">
-          <p className="font-semibold">Install Weekly Tracker</p>
+          <p className="font-semibold">Install Activity Tracker</p>
           {view.kind === "offer" ? (
             <p className="mt-0.5 text-sm text-muted">Open it like an app, straight from your home screen or desktop. It won&apos;t be offered again.</p>
           ) : (

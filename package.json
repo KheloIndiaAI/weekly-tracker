@@ -1,9 +1,9 @@
 {
-  "name": "weekly-tracker",
+  "name": "activity-tracker",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Weekly priority tracker for the SGM, NSDF and Khelo India PMUs",
+  "description": "Activity tracker for the SGM, NSDF and Khelo India PMUs",
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "tsc -b && vite build",
@@ -18,6 +18,7 @@
     "@fontsource-variable/geist": "^5.2.8",
     "exceljs": "^4.4.0",
     "lucide-react": "^1.86.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "zod": "^4.6.7"

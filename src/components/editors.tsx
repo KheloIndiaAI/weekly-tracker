@@ -3,28 +3,22 @@ import {
   ArrowDown,
   ArrowUp,
   Bold,
-  CalendarDays,
   Check,
   ChevronDown,
   CircleCheckBig,
   Copy,
   ListPlus,
-  MessageSquare,
   PaintBucket,
   Pencil,
   Plus,
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import type { Comment } from "@/lib/comments";
-import { addDays, daysBetween, formatDay, formatSheetDate } from "@/lib/dates";
 import {
-  dueDateOf,
   hasColumn,
   HIGHLIGHT_LABEL,
   HIGHLIGHTS,
   isDone,
-  PRIORITIES,
   SECTION_NAME,
   TEXT_STYLE_LABEL,
   TEXT_STYLES,
@@ -35,7 +29,6 @@ import {
   type Section,
 } from "@/lib/sheet";
 import type { Layout } from "@/lib/users";
-import { RowComments, type CommentActions } from "./comments";
 import { btn, field, label, Sheet } from "./ui";
 
 export type RowAction = "up" | "down" | "insertBelow" | "duplicate" | "delete";
@@ -181,12 +174,8 @@ export function RowEditor({
   layout,
   sections,
   sectionId: initialSection,
-  weekOf,
   suggestions,
   position,
-  comments,
-  commentActions,
-  focusCell = null,
   onSave,
   onAction,
   onClose,
@@ -196,14 +185,9 @@ export function RowEditor({
   layout: Layout;
   sections: Section[];
   sectionId: string;
-  weekOf: string;
-  suggestions: { owners: string[]; people: string[]; components: string[] };
+  suggestions: { people: string[]; components: string[] };
   /** S.No. and whether the row can move up or down. */
   position: { serial: number | null; first: boolean; last: boolean };
-  /** Existing rows only. */
-  comments?: Comment[];
-  commentActions?: CommentActions;
-  focusCell?: FillCell | null;
   onSave: (fields: RowFields, sectionId: string) => void;
   onAction: (action: RowAction) => void;
   onClose: () => void;
@@ -219,7 +203,6 @@ export function RowEditor({
 
   const changed = JSON.stringify(draft) !== JSON.stringify(initial) || sectionId !== initialSection;
   const canSave = isNew ? draft.task.trim().length > 0 || draft.component.trim().length > 0 : changed;
-  const due = dueDateOf(draft, weekOf);
   const done = isDone(draft);
 
   const fillProps = (key: FillCell) => ({
@@ -252,7 +235,6 @@ export function RowEditor({
   const sectionName = SECTION_NAME[layout];
 
   const tool = "inline-flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-lg px-2 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-ink disabled:opacity-35";
-  const openComments = comments?.filter((c) => !c.resolvedAt).length ?? 0;
 
   return (
     <Sheet
@@ -378,98 +360,20 @@ export function RowEditor({
         </CellField>
 
         {tracker && (
-          <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <span className={`${label} flex min-h-8 items-center`}>Priority</span>
-                <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label="Priority">
-                  {PRIORITIES.map((priority) => (
-                    <button
-                      key={priority}
-                      type="button"
-                      role="radio"
-                      aria-checked={draft.priority === priority}
-                      onClick={() => edit({ priority: draft.priority === priority ? null : priority })}
-                      className={`min-h-10 rounded-lg px-1 text-[13px] font-semibold transition-all ${
-                        draft.priority === priority ? `pr-${priority} ring-2 ring-current` : "border border-line text-muted hover:bg-raised"
-                      }`}
-                    >
-                      {priority}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <div className="grid grid-cols-[5.5rem_1fr] gap-2">
-                  <label className="block">
-                    <span className={`${label} flex min-h-8 items-center`}>Days</span>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      className={field}
-                      value={draft.days ?? ""}
-                      onChange={(event) => {
-                        const value = event.target.value === "" ? null : Math.trunc(Number(event.target.value));
-                        edit({ days: value !== null && Number.isFinite(value) ? value : null, dueDate: null });
-                      }}
-                    />
-                  </label>
-                  <label className="block">
-                    <span className={`${label} flex min-h-8 items-center`}>Expected date</span>
-                    <input
-                      type="date"
-                      className={field}
-                      value={due ?? ""}
-                      onChange={(event) => {
-                        const value = event.target.value || null;
-                        // A picked date is kept as a day count, so it follows the sheet like the Excel formula.
-                        edit(value ? { dueDate: null, days: daysBetween(weekOf, value) + 1 } : { dueDate: null, days: null });
-                      }}
-                    />
-                  </label>
-                </div>
-                <p className="mt-1 flex items-center gap-1.5 text-xs text-muted">
-                  <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                  {draft.dueDate
-                    ? `Fixed date: ${formatSheetDate(draft.dueDate)}.`
-                    : draft.days !== null
-                      ? `${formatDay(weekOf, true)} + ${draft.days} days − 1`
-                      : `Days count from ${formatDay(weekOf, true)}`}
-                </p>
-              </div>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <CellField title="Task owner (department)" {...fillProps("owner")}>
-                <input
-                  className={field}
-                  list="owner-options"
-                  value={draft.owner}
-                  maxLength={500}
-                  onChange={(event) => edit({ owner: event.target.value })}
-                />
-              </CellField>
-              <CellField title="Responsibility (officer / team)" {...fillProps("responsibility")}>
-                <input
-                  className={field}
-                  list="people-options"
-                  value={draft.responsibility}
-                  maxLength={1000}
-                  onChange={(event) => edit({ responsibility: event.target.value })}
-                />
-              </CellField>
-              <datalist id="owner-options">
-                {suggestions.owners.map((value) => (
-                  <option key={value} value={value} />
-                ))}
-              </datalist>
-              <datalist id="people-options">
-                {suggestions.people.map((value) => (
-                  <option key={value} value={value} />
-                ))}
-              </datalist>
-            </div>
-          </>
+          <CellField title="Responsibility (officer / team)" {...fillProps("responsibility")}>
+            <input
+              className={field}
+              list="people-options"
+              value={draft.responsibility}
+              maxLength={1000}
+              onChange={(event) => edit({ responsibility: event.target.value })}
+            />
+            <datalist id="people-options">
+              {suggestions.people.map((value) => (
+                <option key={value} value={value} />
+              ))}
+            </datalist>
+          </CellField>
         )}
 
         <div className="grid gap-3 sm:grid-cols-2">
@@ -536,24 +440,6 @@ export function RowEditor({
             </p>
           </div>
         </details>
-
-        {!isNew && comments && commentActions && (
-          <details className="group rounded-xl border border-line" open={openComments > 0 || focusCell !== null}>
-            <summary className="flex min-h-11 list-none items-center gap-2 px-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
-              <MessageSquare className="h-4 w-4 text-muted" aria-hidden />
-              Comments
-              {openComments > 0 ? (
-                <span className="rounded-full bg-warn-soft px-2 text-xs text-warn">{openComments} open</span>
-              ) : (
-                comments.length > 0 && <span className="text-xs font-normal text-muted">{comments.length} resolved</span>
-              )}
-              <ChevronDown className="ml-auto h-4 w-4 text-muted transition-transform group-open:rotate-180" aria-hidden />
-            </summary>
-            <div className="border-t border-line">
-              <RowComments rowId={row.id} layout={layout} comments={comments} initialTarget={focusCell} actions={commentActions} bare />
-            </div>
-          </details>
-        )}
       </div>
     </Sheet>
   );

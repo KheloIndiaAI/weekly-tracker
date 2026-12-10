@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { blankRow, type Week } from "./sheet";
-import { byUrgency, cadenceOf, followupLists, isDueForFollowup, nextAfterDone, recentlyUpdated, sectionsOf, trackedItems, type Entry, type Followup } from "./tracking";
+import { byUrgency, cadenceOf, followupLists, isDueForFollowup, nextAfterDone, sectionsOf, trackedItems, type Entry, type Followup } from "./tracking";
 
 const today = "2026-12-10";
 
@@ -13,57 +13,24 @@ const week = (pmu: "khelo-india" | "sgm", rows: ReturnType<typeof blankRow>[], w
   updatedBy: "",
 });
 const entry = (latest: Week): Entry => ({ pmu: latest.pmu, weekCount: 1, latest, openComments: 0 });
-const items = (rows: ReturnType<typeof blankRow>[], followups: Followup[] = []) => trackedItems([entry(week("khelo-india", rows))], followups, today);
+const items = (rows: ReturnType<typeof blankRow>[], followups: Followup[] = []) => trackedItems([entry(week("khelo-india", rows))], followups);
 const follow = (rowId: string, over: Partial<Followup> = {}): Followup => ({ pmu: "khelo-india", rowId, cadence: null, nextOn: null, note: "", lastAt: null, lastBy: null, ...over });
 
-describe("timelines", () => {
-  it("works out the due date, days left and tone for each item", () => {
-    const [late, soon, later, none, done] = items([
-      blankRow({ task: "late", dueDate: "2026-12-08" }),
-      blankRow({ task: "soon", dueDate: "2026-12-12" }),
-      blankRow({ task: "later", dueDate: "2026-12-30" }),
-      blankRow({ task: "none" }),
-      blankRow({ task: "done", dueDate: "2026-12-01", highlight: "green" }),
-    ]);
-    expect([late.tone, late.daysLeft]).toEqual(["overdue", -2]);
-    expect([soon.tone, soon.daysLeft]).toEqual(["soon", 2]);
-    expect(later.tone).toBe("later");
-    expect([none.tone, none.due]).toEqual(["none", null]);
-    expect(done.tone).toBe("done");
-  });
-
-  it("counts days from the week's date when a row has days, not a fixed date", () => {
-    const [item] = items([blankRow({ task: "x", days: 5 })]);
-    expect(item.due).toBe("2026-12-11");
-    expect(item.daysLeft).toBe(1);
-  });
-});
-
 describe("follow-up cadence", () => {
-  it("is daily for critical, overdue or soon-due items and weekly for the rest", () => {
-    const [critical, overdue, soon, later, none] = items([
-      blankRow({ priority: "Critical", dueDate: "2027-02-01" }),
-      blankRow({ dueDate: "2026-12-01" }),
-      blankRow({ dueDate: "2026-12-11" }),
-      blankRow({ dueDate: "2027-01-20", priority: "High" }),
-      blankRow({}),
-    ]);
-    expect([critical, overdue, soon, later, none].map(cadenceOf)).toEqual(["daily", "daily", "daily", "weekly", "weekly"]);
-  });
-
-  it("lets the admin override it, and finished items are never followed up", () => {
-    const rows = [blankRow({ dueDate: "2026-12-01" }), blankRow({ highlight: "green" })];
-    const [a, b] = items(rows, [follow(rows[0].id, { cadence: "weekly" }), follow(rows[1].id, { cadence: "daily" })]);
-    expect(cadenceOf(a)).toBe("weekly");
-    expect(cadenceOf(b)).toBe("off");
+  it("is weekly unless the admin chooses otherwise, and finished items are never followed up", () => {
+    const rows = [blankRow({}), blankRow({}), blankRow({ highlight: "green" })];
+    const [plain, daily, done] = items(rows, [follow(rows[1].id, { cadence: "daily" }), follow(rows[2].id, { cadence: "daily" })]);
+    expect([plain, daily, done].map(cadenceOf)).toEqual(["weekly", "daily", "off"]);
   });
 
   it("is due when never followed up, then again one cadence later, or on the date the admin chose", () => {
-    const row = blankRow({ dueDate: "2026-12-01" });
+    const row = blankRow({});
     const at = (f?: Partial<Followup>) => isDueForFollowup(items([row], f ? [follow(row.id, f)] : [])[0], today);
     expect(at()).toBe(true);
-    expect(at({ lastAt: "2026-12-10T05:00:00Z" })).toBe(false);
-    expect(at({ lastAt: "2026-12-09T05:00:00Z" })).toBe(true);
+    expect(at({ lastAt: "2026-12-10T05:00:00Z", cadence: "daily" })).toBe(false);
+    expect(at({ lastAt: "2026-12-09T05:00:00Z", cadence: "daily" })).toBe(true);
+    expect(at({ lastAt: "2026-12-09T05:00:00Z" })).toBe(false);
+    expect(at({ lastAt: "2026-12-03T05:00:00Z" })).toBe(true);
     expect(at({ lastAt: "2026-12-09T05:00:00Z", nextOn: "2026-12-12" })).toBe(false);
     expect(at({ lastAt: "2026-12-01T05:00:00Z", nextOn: "2026-12-10" })).toBe(true);
     expect(nextAfterDone("daily", today)).toBe("2026-12-11");
@@ -73,41 +40,36 @@ describe("follow-up cadence", () => {
 });
 
 describe("lists", () => {
-  it("puts due items on the daily or weekly list, most urgent first, and tracks items with no timeline", () => {
+  it("puts due items on the daily or weekly list and the rest on up to date or paused", () => {
     const rows = [
-      blankRow({ task: "weekly one", dueDate: "2027-02-01" }),
-      blankRow({ task: "overdue", dueDate: "2026-12-01" }),
-      blankRow({ task: "critical", priority: "Critical", dueDate: "2027-03-01" }),
+      blankRow({ task: "weekly one" }),
+      blankRow({ task: "daily one" }),
       blankRow({ task: "done", highlight: "green" }),
-      blankRow({ task: "handled today", dueDate: "2026-12-02" }),
-      blankRow({ task: "no date" }),
+      blankRow({ task: "handled today" }),
+      blankRow({ task: "paused" }),
+      blankRow({ task: "weekly two" }),
     ];
-    const lists = followupLists(items(rows, [follow(rows[4].id, { lastAt: "2026-12-10T04:00:00Z" })]), today);
-    expect(lists.daily.map((i) => i.title)).toEqual(["overdue", "critical"]);
-    expect(lists.weekly.map((i) => i.title)).toEqual(["weekly one", "no date"]);
+    const lists = followupLists(
+      items(rows, [follow(rows[1].id, { cadence: "daily" }), follow(rows[3].id, { lastAt: "2026-12-10T04:00:00Z" }), follow(rows[4].id, { cadence: "off" })]),
+      today
+    );
+    expect(lists.daily.map((i) => i.title)).toEqual(["daily one"]);
+    expect(lists.weekly.map((i) => i.title)).toEqual(["weekly one", "weekly two"]);
     expect(lists.upToDate.map((i) => i.title)).toEqual(["handled today"]);
-    expect(lists.noTimeline.map((i) => i.title)).toEqual(["no date"]);
+    expect(lists.paused.map((i) => i.title)).toEqual(["paused"]);
   });
 
-  it("orders items overdue, then soon, then later, then undated, finished last", () => {
-    const rows = [blankRow({ task: "done", highlight: "green" }), blankRow({ task: "none" }), blankRow({ task: "later", dueDate: "2027-01-01" }), blankRow({ task: "overdue", dueDate: "2026-12-01" })];
-    expect(items(rows).sort(byUrgency).map((i) => i.title)).toEqual(["overdue", "later", "none", "done"]);
+  it("orders open items first, by the admin's next follow-up date, then in sheet order", () => {
+    const rows = [blankRow({ task: "done", highlight: "green" }), blankRow({ task: "later" }), blankRow({ task: "plain" }), blankRow({ task: "sooner" })];
+    const follows = [follow(rows[1].id, { nextOn: "2026-12-20" }), follow(rows[3].id, { nextOn: "2026-12-12" })];
+    expect(items(rows, follows).sort(byUrgency).map((i) => i.title)).toEqual(["plain", "sooner", "later", "done"]);
   });
 });
 
-describe("what the PMUs changed", () => {
-  it("lists the most recently saved items first, and ignores items never stamped", () => {
-    const rows = [
-      blankRow({ task: "old", updatedAt: "2026-12-01T10:00:00Z" }),
-      blankRow({ task: "never" }),
-      blankRow({ task: "new", updatedAt: "2026-12-10T10:00:00Z" }),
-    ];
-    expect(recentlyUpdated(items(rows), 5).map((i) => i.title)).toEqual(["new", "old"]);
-  });
-
+describe("section summaries", () => {
   it("summarises each section of each PMU", () => {
-    const rows = [blankRow({ dueDate: "2026-12-01" }), blankRow({ dueDate: "2026-12-11" }), blankRow({ highlight: "green" }), blankRow({})];
+    const rows = [blankRow({}), blankRow({}), blankRow({ highlight: "green" }), blankRow({})];
     const [s] = sectionsOf(items(rows));
-    expect(s).toMatchObject({ pmu: "khelo-india", total: 4, done: 1, overdue: 1, dueSoon: 1, noTimeline: 1 });
+    expect(s).toEqual({ key: "khelo-india:s1", pmu: "khelo-india", sectionId: "s1", section: "Section one", total: 4, done: 1 });
   });
 });

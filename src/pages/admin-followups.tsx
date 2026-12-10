@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { BellRing, CalendarClock, CircleCheckBig, PauseCircle, TimerOff } from "lucide-react";
+import { BellRing, CalendarClock, CircleCheckBig, PauseCircle } from "lucide-react";
 import { FollowupSheet } from "@/components/followup-sheet";
 import { ItemCard } from "@/components/item-card";
+import { Pagination, usePaging } from "@/components/pagination";
 import { useToast } from "@/components/toast";
 import { Empty, PmuBadge } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -11,7 +12,7 @@ import { cadenceOf, nextAfterDone, type Followup, type TrackedItem } from "@/lib
 import { PMU_IDS, PMUS, type PmuId } from "@/lib/users";
 import type { AdminPageProps } from "./admin";
 
-type Tab = "daily" | "weekly" | "none" | "up" | "paused";
+type Tab = "daily" | "weekly" | "up" | "paused";
 
 const TAB_INFO: Record<Tab, { label: string; icon: typeof BellRing; title: (date: string) => string; empty: string; hint: string }> = {
   daily: {
@@ -19,21 +20,14 @@ const TAB_INFO: Record<Tab, { label: string; icon: typeof BellRing; title: (date
     icon: BellRing,
     title: (d) => `Daily list for ${formatDay(d)}`,
     empty: "Nothing to chase today. Everything on the daily list has been followed up.",
-    hint: "Critical items, anything overdue, and anything due within 3 days, plus items you set to daily. Press Followed up and an item leaves the list until tomorrow.",
+    hint: "Items you set to daily. Press Followed up and an item leaves the list until tomorrow.",
   },
   weekly: {
     label: "Weekly",
     icon: CalendarClock,
     title: () => "Weekly follow-up list",
     empty: "No weekly follow-ups are due. Everything has been followed up this week.",
-    hint: "Open items that aren't pressing, plus items you set to weekly. Press Followed up and an item returns in 7 days.",
-  },
-  none: {
-    label: "No timeline",
-    icon: TimerOff,
-    title: () => "Items with no timeline",
-    empty: "Every open item has a due date or a follow-up date.",
-    hint: "Open items with no due date on the PMU's sheet and no follow-up date from you. Open one and set a follow-up date to put it on a timeline.",
+    hint: "Every other open item. Press Followed up and an item returns in 7 days.",
   },
   up: {
     label: "Up to date",
@@ -68,12 +62,12 @@ export function FollowupsPage({ data }: AdminPageProps) {
   const listFor: Record<Tab, TrackedItem[]> = {
     daily: lists.daily,
     weekly: lists.weekly,
-    none: lists.noTimeline,
     up: lists.upToDate,
     paused: lists.paused,
   };
   const shown = listFor[tab].filter((i) => pmu === "all" || i.pmu === pmu);
   const info = TAB_INFO[tab];
+  const paging = usePaging(shown.length, { storageKey: "followups", resetKey: `${tab}|${pmu}` });
 
   async function followedUp(item: TrackedItem) {
     setBusy(item.key);
@@ -147,12 +141,15 @@ export function FollowupsPage({ data }: AdminPageProps) {
       {shown.length === 0 ? (
         <Empty title={info.empty} />
       ) : (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          {shown.map((item) => (
-            <div key={item.key} className={busy === item.key ? "pointer-events-none opacity-60" : ""}>
-              <ItemCard item={item} today={today} onOpen={() => setOpen(item.key)} onFollowedUp={tab === "daily" || tab === "weekly" ? () => void followedUp(item) : undefined} />
-            </div>
-          ))}
+        <div className="scroll-mt-20 space-y-3">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            {shown.slice(paging.start, paging.start + paging.size).map((item) => (
+              <div key={item.key} className={busy === item.key ? "pointer-events-none opacity-60" : ""}>
+                <ItemCard item={item} today={today} onOpen={() => setOpen(item.key)} onFollowedUp={tab === "daily" || tab === "weekly" ? () => void followedUp(item) : undefined} />
+              </div>
+            ))}
+          </div>
+          <Pagination paging={paging} noun="item" />
         </div>
       )}
 

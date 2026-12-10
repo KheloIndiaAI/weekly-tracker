@@ -1,6 +1,6 @@
 // Lets the app install and open when the connection is poor. It keeps only the app's own files, never
 // sheet data: every /api/ request goes straight to the network and is never stored.
-const CACHE = "weekly-tracker-v1";
+const CACHE = "activity-tracker-v1";
 const SHELL = ["/", "/icon.svg", "/icon-192.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

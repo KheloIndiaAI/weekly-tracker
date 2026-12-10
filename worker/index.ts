@@ -1,27 +1,32 @@
-// Weekly Tracker API (Cloudflare Worker). Every /api/* call comes here; everything else is the app's built files.
+// Activity Tracker API (Cloudflare Worker). Every /api/* call comes here; everything else is the app's built files.
 //
 //  - Sign-in: one of the four login IDs plus the shared password (the APP_PASSWORD secret). Attempts are rate
 //    limited per network before the password is checked, and the error never says which part was wrong.
 //  - Sessions: a signed cookie (HMAC with the SESSION_SECRET secret) naming the user, HttpOnly, Secure,
 //    SameSite=Strict, valid for 30 days. Nothing is stored for it.
-//  - Access: the super admin opens all three PMUs read-only and can comment; each PMU login opens, edits and
+//  - Access: the super admin opens all three PMUs read-only and can comment on rows; each PMU login opens, edits and
 //    comments on only its own. Checked on every call.
 //  - Requests that change anything must be same-origin JSON carrying the X-WT header (no cross-site forms).
 //  - Sheets: one D1 row per PMU per week. Saves carry a version number, so two people saving at once never
 //    overwrite each other: the later save is re-applied on top of the earlier one.
-//  - Comments: one D1 row each, on a sheet row or one of its cells. Anyone who can open the PMU can comment and
-//    resolve; only the author can delete.
+//  - Comments: one D1 row each, on a sheet row or one of its cells (new ones on the whole row). Anyone who can open
+//    the PMU can comment and resolve; only the author can delete.
+//  - Today's priorities: the super admin stars tasks, shown at the top of that PMU's sheet. A star ends when the task is done.
+//  - Notifications: a new priority, an admin's comment or follow-up note is listed for that PMU until it has seen it.
+//    A PMU's comment is listed for the super admin in the same way.
 //  - Add to the sheet: a PMU's own login can send typed text or audio (read by Groq, with the GROQ_API_KEY secret)
 //    and get back rows to add. Nothing is stored here: the rows are added by the browser like any other edit.
 
 import type { Comment } from "../src/lib/comments";
 import { todayISO } from "../src/lib/dates";
-import { applyOp, carryForward, newId, type FillCell, type Section, type Week } from "../src/lib/sheet";
+import { applyOp, carryForward, cleanSections, FILL_CELLS, isDone, newId, type FillCell, type Section, type Week } from "../src/lib/sheet";
+import type { Priority } from "../src/lib/priorities";
+import { toNotices, type NoticeKind, type NoticeRecord } from "../src/lib/notifications";
 import { EXISTING_ROWS_MAX } from "../src/lib/ai-rows";
 import { extractRows, GroqError, transcribeAudio } from "./groq";
 import type { Cadence, Followup, FollowupLogEntry } from "../src/lib/tracking";
 import { createSessionToken, readSessionToken, SESSION_DAYS } from "../src/lib/session";
-import { canAccess, canEdit, findUserId, homePath, isPmuId, PMU_IDS, PMUS, USERS, type PmuId, type User, type UserId } from "../src/lib/users";
+import { ADMIN_COMMENT_NAME, canAccess, canEdit, findUserId, homePath, isPmuId, PMU_IDS, PMUS, USERS, type PmuId, type User, type UserId } from "../src/lib/users";
 import {
   createCommentSchema,
   createWeekSchema,
@@ -32,6 +37,8 @@ import {
   loginSchema,
   patchCommentSchema,
   patchWeekSchema,
+  seenNotificationsSchema,
+  dismissNotificationsSchema,
 } from "../src/lib/validation";
 
 interface Env {
@@ -105,7 +112,7 @@ interface WeekRow {
 const toWeek = (row: WeekRow): Week & { version: number } => ({
   pmu: row.pmu as PmuId,
   weekOf: row.week_of,
-  sections: JSON.parse(row.data) as Section[],
+  sections: cleanSections(JSON.parse(row.data) as Section[]),
   createdAt: row.created_at,
   updatedAt: row.updated_at,
   updatedBy: row.updated_by,
@@ -139,13 +146,14 @@ interface CommentRow {
 const toComment = (row: CommentRow): Comment => ({
   id: row.id,
   rowId: row.row_id,
-  cell: row.cell as FillCell | null,
+  // A comment on a column the sheet no longer has stays on its row.
+  cell: (FILL_CELLS as readonly (string | null)[]).includes(row.cell) ? (row.cell as FillCell) : null,
   body: row.body,
   authorId: row.author_id as UserId,
-  author: row.author,
+  author: row.author_id === USERS.admin.id ? ADMIN_COMMENT_NAME : row.author,
   createdAt: row.created_at,
   resolvedAt: row.resolved_at,
-  resolvedBy: row.resolved_by,
+  resolvedBy: row.resolved_by === USERS.admin.name ? ADMIN_COMMENT_NAME : row.resolved_by,
 });
 
 async function listComments(env: Env, pmu: PmuId, weekOf: string): Promise<Comment[]> {
@@ -160,6 +168,131 @@ async function openCommentCount(env: Env, pmu: PmuId, weekOf: string): Promise<n
     .bind(pmu, weekOf)
     .first<{ n: number }>();
   return row?.n ?? 0;
+}
+
+interface PriorityRow {
+  pmu: string;
+  row_id: string;
+}
+
+async function listPriorities(env: Env, pmu?: PmuId): Promise<PriorityRow[]> {
+  try {
+    const query = env.DB.prepare(`SELECT pmu, row_id FROM priorities${pmu ? " WHERE pmu = ?" : ""}`);
+    const { results } = await (pmu ? query.bind(pmu) : query).all<PriorityRow>();
+    return results;
+  } catch (err) {
+    // Until the priorities table exists (the database update hasn't been applied), everything else still works.
+    console.error("[priorities] could not read:", err);
+    return [];
+  }
+}
+
+const toPriority = (row: PriorityRow): Priority => ({ pmu: row.pmu as PmuId, rowId: row.row_id });
+
+/** Takes the star off tasks that have just been marked done. Never stops the save that finished them. */
+async function dropFinishedPriorities(env: Env, pmu: PmuId, weekOf: string, sections: Section[], touched: Set<string>): Promise<void> {
+  const done = sections.flatMap((s) => s.rows).filter((row) => touched.has(row.id) && isDone(row));
+  if (done.length === 0) return;
+  try {
+    if ((await listWeeks(env, pmu))[0] !== weekOf) return;
+    await env.DB.batch(done.map((row) => env.DB.prepare("DELETE FROM priorities WHERE pmu = ? AND row_id = ?").bind(pmu, row.id)));
+    for (const row of done) await dropNotices(env, "pmu = ? AND row_id = ? AND kind = 'priority'", pmu, row.id);
+  } catch (err) {
+    console.error("[priorities] could not remove finished tasks:", err);
+  }
+}
+
+// Notifications are extra: failing to write one never stops the admin's action that caused it.
+async function notify(
+  env: Env,
+  notice: { pmu: PmuId; kind: NoticeKind; rowId: string; weekOf?: string; cell?: FillCell | null; sourceId?: string; body?: string; forAdmin?: boolean }
+): Promise<void> {
+  try {
+    await env.DB.prepare(
+      "INSERT INTO notifications (id, pmu, audience, kind, row_id, week_of, cell, source_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+      .bind(newId(), notice.pmu, notice.forAdmin ? "admin" : "pmu", notice.kind, notice.rowId, notice.weekOf ?? null, notice.cell ?? null, notice.sourceId ?? null, notice.body ?? "", new Date().toISOString())
+      .run();
+  } catch (err) {
+    console.error("[notifications] could not add:", err);
+  }
+}
+
+/** Removes notifications about something that no longer applies. `where` is fixed text from this file, never input. */
+async function dropNotices(env: Env, where: string, ...values: string[]): Promise<void> {
+  try {
+    await env.DB.prepare(`DELETE FROM notifications WHERE ${where}`).bind(...values).run();
+  } catch (err) {
+    console.error("[notifications] could not remove:", err);
+  }
+}
+
+interface NoticeRow {
+  seen_at: string | null;
+  id: string;
+  pmu: string;
+  kind: string;
+  row_id: string;
+  week_of: string | null;
+  cell: string | null;
+  body: string;
+  created_at: string;
+}
+
+const toNoticeRecord = (row: NoticeRow): NoticeRecord => ({
+  seen: row.seen_at !== null,
+  id: row.id,
+  pmu: row.pmu as PmuId,
+  kind: row.kind as NoticeKind,
+  rowId: row.row_id,
+  weekOf: row.week_of,
+  cell: row.cell as FillCell | null,
+  body: row.body,
+  createdAt: row.created_at,
+});
+
+/** Adds each record's task from its PMU's sheets. */
+async function describeNotices(env: Env, pmu: PmuId, records: NoticeRecord[]) {
+  const [latest] = await listWeeks(env, pmu);
+  const wanted = new Set([latest, ...records.flatMap((r) => (r.kind === "comment" && r.weekOf ? [r.weekOf] : []))]);
+  const weeks = await Promise.all([...wanted].filter(Boolean).map((weekOf) => getWeek(env, pmu, weekOf)));
+  return toNotices(records, weeks.filter((week) => week !== null));
+}
+
+/**
+ * The notifications of a PMU, or of the super admin when `pmu` is null, that haven't been dismissed, and the
+ * record that some have now been seen or dismissed.
+ */
+async function notificationRoute(req: Request, env: Env, pmu: PmuId | null, action: string | undefined): Promise<Response> {
+  // Fixed text, never input.
+  const mine = pmu ? "audience = 'pmu' AND pmu = ?" : "audience = 'admin'";
+  const owner = pmu ? [pmu] : [];
+  if (!action) {
+    if (req.method !== "GET") return fail("Method not allowed", 405);
+    let records: NoticeRecord[] = [];
+    try {
+      const { results } = await env.DB.prepare(`SELECT * FROM notifications WHERE ${mine} AND dismissed_at IS NULL ORDER BY created_at DESC LIMIT 50`)
+        .bind(...owner)
+        .all<NoticeRow>();
+      records = results.map(toNoticeRecord);
+    } catch (err) {
+      // Until the notifications table exists, the bell is simply empty.
+      console.error("[notifications] could not read:", err);
+    }
+    const sheets = [...new Set(records.map((r) => r.pmu))];
+    const notices = (await Promise.all(sheets.map((sheet) => describeNotices(env, sheet, records.filter((r) => r.pmu === sheet))))).flat();
+    return json({ notices: notices.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) });
+  }
+  if (req.method !== "POST") return fail("Method not allowed", 405);
+  const parsed = (action === "seen" ? seenNotificationsSchema : dismissNotificationsSchema).safeParse(await body(req));
+  if (!parsed.success) return fail(formatZodError(parsed.error), 400);
+  const now = new Date().toISOString();
+  const column = action === "seen" ? "seen_at" : "dismissed_at";
+  const mark = (where: string, value: string) =>
+    env.DB.prepare(`UPDATE notifications SET ${column} = ? WHERE ${where} AND ${column} IS NULL AND ${mine}`).bind(now, value, ...owner);
+  // "Clear all" stops at the newest one on screen, so one that has just arrived isn't lost unread.
+  await env.DB.batch("upTo" in parsed.data ? [mark("created_at <= ?", parsed.data.upTo)] : parsed.data.ids.map((id) => mark("id = ?", id)));
+  return json({ ok: true });
 }
 
 // ---------- Routes ----------
@@ -230,7 +363,8 @@ async function overview(env: Env, user: User): Promise<Response> {
       };
     })
   );
-  return json({ entries, followups: await listFollowups(env) });
+  const priorities = (await listPriorities(env)).map(toPriority);
+  return json({ entries, followups: await listFollowups(env), priorities });
 }
 
 async function createWeek(req: Request, env: Env, user: User, pmu: PmuId): Promise<Response> {
@@ -244,7 +378,7 @@ async function createWeek(req: Request, env: Env, user: User, pmu: PmuId): Promi
   if (!sections && copyFrom) {
     const source = await getWeek(env, pmu, copyFrom);
     if (!source) return fail("The week to copy from no longer exists.", 404);
-    content = carryForward(source.sections, source.weekOf, weekOf, Boolean(dropDone));
+    content = carryForward(source.sections, Boolean(dropDone));
   }
   const now = new Date().toISOString();
   await env.DB.prepare(
@@ -254,7 +388,10 @@ async function createWeek(req: Request, env: Env, user: User, pmu: PmuId): Promi
     .bind(pmu, weekOf, JSON.stringify(content), now, user.name)
     .run();
   // A replaced sheet has new rows, so comments on the old ones have nothing left to point at.
-  if (existing) await env.DB.prepare("DELETE FROM comments WHERE pmu = ? AND week_of = ?").bind(pmu, weekOf).run();
+  if (existing) {
+    await env.DB.prepare("DELETE FROM comments WHERE pmu = ? AND week_of = ?").bind(pmu, weekOf).run();
+    await dropNotices(env, "pmu = ? AND week_of = ?", pmu, weekOf);
+  }
   return json({ week: await getWeek(env, pmu, weekOf) }, 201);
 }
 
@@ -277,6 +414,7 @@ async function patchWeek(req: Request, env: Env, user: User, pmu: PmuId, weekOf:
       .bind(JSON.stringify(sections), now, user.name, pmu, weekOf, week.version)
       .run();
     if (result.meta.changes === 1) {
+      await dropFinishedPriorities(env, pmu, weekOf, sections, touched);
       return json({ week: { ...week, sections, updatedAt: now, updatedBy: user.name, version: week.version + 1 } });
     }
   }
@@ -288,15 +426,16 @@ async function addComment(req: Request, env: Env, user: User, pmu: PmuId, weekOf
   if (!parsed.success) return fail(formatZodError(parsed.error), 400);
   const week = await getWeek(env, pmu, weekOf);
   if (!week) return fail("That week's sheet no longer exists.", 404);
-  const { rowId, cell, body: text } = parsed.data;
+  // Every login comments on the whole row. Older comments may still name a cell.
+  const { rowId, body: text } = parsed.data;
   if (!week.sections.some((s) => s.rows.some((r) => r.id === rowId))) return fail("That row has been deleted.", 404);
   const comment: Comment = {
     id: newId(),
     rowId,
-    cell,
+    cell: null,
     body: text,
     authorId: user.id,
-    author: user.name,
+    author: user.pmu ? user.name : ADMIN_COMMENT_NAME,
     createdAt: new Date().toISOString(),
     resolvedAt: null,
     resolvedBy: null,
@@ -304,8 +443,10 @@ async function addComment(req: Request, env: Env, user: User, pmu: PmuId, weekOf
   await env.DB.prepare(
     "INSERT INTO comments (id, pmu, week_of, row_id, cell, body, author_id, author, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
   )
-    .bind(comment.id, pmu, weekOf, rowId, cell, text, user.id, user.name, comment.createdAt)
+    .bind(comment.id, pmu, weekOf, rowId, null, text, user.id, user.name, comment.createdAt)
     .run();
+  // Whoever didn't write it is told: the PMU about the super admin's comments, and the super admin about the PMU's.
+  await notify(env, { pmu, kind: "comment", rowId, weekOf, sourceId: comment.id, body: text, forAdmin: Boolean(user.pmu) });
   return json({ comment }, 201);
 }
 
@@ -315,6 +456,7 @@ async function changeComment(req: Request, env: Env, user: User, pmu: PmuId, id:
   if (req.method === "DELETE") {
     if (row.author_id !== user.id) return fail("Only the person who wrote a comment can delete it.", 403);
     await env.DB.prepare("DELETE FROM comments WHERE id = ?").bind(id).run();
+    await dropNotices(env, "source_id = ?", id);
     return json({ ok: true });
   }
   const parsed = patchCommentSchema.safeParse(await body(req));
@@ -348,7 +490,7 @@ async function extract(req: Request, env: Env, pmu: PmuId, weekOf: string): Prom
   try {
     // Every existing row is shown to the model with a short reference, so a note can update it.
     const existing = week.sections
-      .flatMap((s) => s.rows.map((r) => ({ id: r.id, group: s.component, component: r.component, task: r.task, owner: r.owner, status: r.status, nextSteps: r.nextSteps })))
+      .flatMap((s) => s.rows.map((r) => ({ id: r.id, group: s.component, component: r.component, task: r.task, responsibility: r.responsibility, status: r.status, nextSteps: r.nextSteps })))
       .slice(0, EXISTING_ROWS_MAX)
       .map((r, index) => ({ ...r, ref: `R${index + 1}` }));
     const result = await extractRows(
@@ -374,6 +516,12 @@ async function rowExists(env: Env, pmu: PmuId, rowId: string): Promise<boolean> 
     if (week?.sections.some((s) => s.rows.some((r) => r.id === rowId))) return true;
   }
   return false;
+}
+
+/** Tells the PMU about a follow-up note, replacing an earlier one on the item that it hasn't seen. */
+async function notifyNote(env: Env, pmu: PmuId, rowId: string, note: string): Promise<void> {
+  await dropNotices(env, "pmu = ? AND row_id = ? AND kind = 'followup'", pmu, rowId);
+  if (note) await notify(env, { pmu, kind: "followup", rowId, body: note });
 }
 
 /** The super admin's follow-up settings and log for one item. */
@@ -405,6 +553,7 @@ async function followupRoute(req: Request, env: Env, pmu: PmuId, rowId: string, 
     )
       .bind(pmu, rowId, next.cadence, next.next_on, next.note, current?.last_at ?? null, current?.last_by ?? null, now)
       .run();
+    if (parsed.data.note !== undefined && parsed.data.note !== (current?.note ?? "")) await notifyNote(env, pmu, rowId, parsed.data.note);
     const saved = await env.DB.prepare("SELECT * FROM followups WHERE pmu = ? AND row_id = ?").bind(pmu, rowId).first<FollowupRow>();
     return json({ followup: toFollowup(saved!) });
   }
@@ -420,10 +569,31 @@ async function followupRoute(req: Request, env: Env, pmu: PmuId, rowId: string, 
       ).bind(pmu, rowId, current?.cadence ?? null, nextOn, parsed.data.note || current?.note || "", now, user.name),
       env.DB.prepare("INSERT INTO followup_log (id, pmu, row_id, at, by_name, note) VALUES (?, ?, ?, ?, ?, ?)").bind(newId(), pmu, rowId, now, user.name, parsed.data.note),
     ]);
+    if (parsed.data.note) await notifyNote(env, pmu, rowId, parsed.data.note);
     const saved = await env.DB.prepare("SELECT * FROM followups WHERE pmu = ? AND row_id = ?").bind(pmu, rowId).first<FollowupRow>();
     return json({ followup: toFollowup(saved!) });
   }
   return fail("Not found", 404);
+}
+
+/** The super admin stars or unstars a task on a PMU's latest sheet. */
+async function priorityRoute(req: Request, env: Env, pmu: PmuId, rowId: string): Promise<Response> {
+  if (req.method === "DELETE") {
+    await env.DB.prepare("DELETE FROM priorities WHERE pmu = ? AND row_id = ?").bind(pmu, rowId).run();
+    await dropNotices(env, "pmu = ? AND row_id = ? AND kind = 'priority'", pmu, rowId);
+    return json({ ok: true });
+  }
+  if (req.method !== "PUT") return fail("Method not allowed", 405);
+  const [latest] = await listWeeks(env, pmu);
+  const week = latest ? await getWeek(env, pmu, latest) : null;
+  const row = week?.sections.flatMap((s) => s.rows).find((r) => r.id === rowId);
+  if (!row) return fail("That item is no longer on the sheet.", 404);
+  if (isDone(row)) return fail("That task is already done.", 409);
+  const added = await env.DB.prepare("INSERT INTO priorities (pmu, row_id, marked_at) VALUES (?, ?, ?) ON CONFLICT (pmu, row_id) DO NOTHING")
+    .bind(pmu, rowId, new Date().toISOString())
+    .run();
+  if (added.meta.changes) await notify(env, { pmu, kind: "priority", rowId });
+  return json({ ok: true });
 }
 
 const READ_ONLY = "The super admin can view and comment on PMU sheets, but only the PMU's own login can edit them.";
@@ -452,6 +622,38 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     if (user.pmu) return fail("Only the super admin can track follow-ups.", 403);
     if (!isPmuId(pmu)) return fail("No such PMU", 404);
     return followupRoute(req, env, pmu, rowId, action, user);
+  }
+
+  const priorityMatch = path.match(/^\/api\/admin\/priorities\/([a-z-]+)\/([A-Za-z0-9_-]{1,64})$/);
+  if (priorityMatch) {
+    const [, pmu, rowId] = priorityMatch;
+    if (user.pmu) return fail("Only the super admin can set priorities.", 403);
+    if (!isPmuId(pmu)) return fail("No such PMU", 404);
+    return priorityRoute(req, env, pmu, rowId);
+  }
+
+  const starsMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/priorities$/);
+  if (starsMatch) {
+    const [, pmu] = starsMatch;
+    if (!isPmuId(pmu)) return fail("No such PMU", 404);
+    if (!canAccess(user, pmu)) return fail("This login can't open that PMU.", 403);
+    if (method !== "GET") return fail("Method not allowed", 405);
+    return json({ rowIds: (await listPriorities(env, pmu)).map((p) => p.row_id) });
+  }
+
+  const adminNoticeMatch = path.match(/^\/api\/admin\/notifications(?:\/(seen|dismiss))?$/);
+  if (adminNoticeMatch) {
+    if (user.pmu) return fail("Only the super admin has these notifications.", 403);
+    return notificationRoute(req, env, null, adminNoticeMatch[1]);
+  }
+
+  const noticeMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/notifications(?:\/(seen|dismiss))?$/);
+  if (noticeMatch) {
+    const [, pmu, action] = noticeMatch;
+    if (!isPmuId(pmu)) return fail("No such PMU", 404);
+    // Notifications are the PMU's own; the super admin has their own and can't clear these.
+    if (!canEdit(user, pmu)) return fail("Only the PMU's own login has these notifications.", 403);
+    return notificationRoute(req, env, pmu, action);
   }
 
   const commentMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/comments\/([A-Za-z0-9_-]{1,64})$/);
@@ -524,6 +726,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
       const result = await env.DB.prepare("DELETE FROM weeks WHERE pmu = ? AND week_of = ?").bind(pmu, weekOf).run();
       if (!result.meta.changes) return fail("That week's sheet no longer exists.", 404);
       await env.DB.prepare("DELETE FROM comments WHERE pmu = ? AND week_of = ?").bind(pmu, weekOf).run();
+      await dropNotices(env, "pmu = ? AND week_of = ?", pmu, weekOf);
       return json({ ok: true });
     }
   }

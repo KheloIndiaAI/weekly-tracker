@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calendar, describeRows, instructions, parseExtraction, splitNote } from "./ai-rows";
+import { calendar, describeRows, instructions, parseExtraction, replySchema, splitNote } from "./ai-rows";
 
 const note = "CEO TOPS meeting held on 9 December. Minutes to be drafted. Send the DPR by Friday.";
 
@@ -8,10 +8,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   group: "Meetings",
   component: "CEO TOPS Meeting",
   task: "Discussion on the proposal",
-  owner: "",
   responsibility: "",
-  priority: "",
-  dueDate: null,
   status: "Meeting held on 9 December",
   nextSteps: "Draft the minutes",
   sourceQuote: "CEO TOPS meeting held on 9 December",
@@ -22,19 +19,13 @@ describe("parseExtraction", () => {
   it("reads rows and keeps a quote that really appears in the note", () => {
     const result = parseExtraction(reply([row()]), note)!;
     expect(result.rows).toHaveLength(1);
-    expect(result.rows[0]).toMatchObject({ group: "Meetings", component: "CEO TOPS Meeting", priority: null, dueDate: null });
-    expect(result.rows[0].sourceQuote).toBe("CEO TOPS meeting held on 9 December");
+    expect(result.rows[0]).toEqual({ ...row(), sourceQuote: "CEO TOPS meeting held on 9 December" });
   });
 
-  it("drops a quote that was not said, and an impossible date", () => {
-    const result = parseExtraction(reply([row({ sourceQuote: "something invented", dueDate: "2026-02-31" })]), note)!;
+  it("drops a quote that was not said, and fields the sheet doesn't have", () => {
+    const result = parseExtraction(reply([row({ sourceQuote: "something invented", extra: "x" })]), note)!;
     expect(result.rows[0].sourceQuote).toBeNull();
-    expect(result.rows[0].dueDate).toBeNull();
-  });
-
-  it("accepts a real date and a priority in any case", () => {
-    const result = parseExtraction(reply([row({ dueDate: "2026-12-11", priority: "high" })]), note)!;
-    expect(result.rows[0]).toMatchObject({ dueDate: "2026-12-11", priority: "High" });
+    expect("extra" in result.rows[0]).toBe(false);
   });
 
   it("ignores empty rows but still reports 'nothing found' as an empty list", () => {
@@ -73,15 +64,19 @@ describe("prompt", () => {
     expect(activity).toContain("component: the activity's own short name");
     expect(instructions("tracker", "2026-12-10", [])).toContain("the immediate action or task");
   });
+
+  it("asks the model only for the columns the sheets have", () => {
+    const fields = ["group", "component", "task", "responsibility", "status", "nextSteps", "sourceQuote"];
+    expect(replySchema.properties.rows.items.required).toEqual(fields);
+    expect(Object.keys(replySchema.properties.rows.items.properties)).toEqual(fields);
+    expect(replySchema.properties.updates.items.required).toEqual(["ref", "responsibility", "status", "nextSteps", "sourceQuote"]);
+  });
 });
 
 describe("updates to existing rows", () => {
   const change = (over: Record<string, unknown> = {}) => ({
     ref: "R2",
-    owner: "",
     responsibility: "",
-    priority: "",
-    dueDate: null,
     status: "Meeting held on 9 December",
     nextSteps: "",
     sourceQuote: "CEO TOPS meeting held on 9 December",
@@ -92,18 +87,19 @@ describe("updates to existing rows", () => {
   it("keeps updates for rows that exist and drops unknown references and empty changes", () => {
     const result = parseExtraction(both([change(), change({ ref: "R99" }), change({ status: "" })]), note, ["R1", "R2"])!;
     expect(result.updates).toHaveLength(1);
-    expect(result.updates[0]).toMatchObject({ ref: "R2", status: "Meeting held on 9 December", priority: null });
+    expect(result.updates[0]).toMatchObject({ ref: "R2", status: "Meeting held on 9 December" });
   });
 
-  it("reads a reply that has no updates at all, and a priority or date change", () => {
+  it("reads a reply that has no updates at all, and a change of responsibility alone", () => {
     expect(parseExtraction(JSON.stringify({ summary: "x", rows: [] }), note)!.updates).toEqual([]);
-    const result = parseExtraction(both([change({ status: "", priority: "critical", dueDate: "2026-12-11" })]), note, ["R2"])!;
-    expect(result.updates[0]).toMatchObject({ priority: "Critical", dueDate: "2026-12-11" });
+    const result = parseExtraction(both([change({ status: "", responsibility: "Sh Jeevan Babu" })]), note, ["R2"])!;
+    expect(result.updates[0]).toMatchObject({ responsibility: "Sh Jeevan Babu" });
   });
 
   it("lists existing rows in the prompt only when there are some", () => {
-    const rows = [{ ref: "R1", group: "Meetings", component: "CEO TOPS", task: "Discuss the proposal", owner: "", status: "Not started", nextSteps: "" }];
+    const rows = [{ ref: "R1", group: "Meetings", component: "CEO TOPS", task: "Discuss the proposal", responsibility: "", status: "Not started", nextSteps: "" }];
     expect(describeRows("activity", rows)).toBe("R1 | Meetings | CEO TOPS | Discuss the proposal | status: Not started");
+    expect(describeRows("tracker", rows)).toBe("R1 | Meetings | Discuss the proposal | responsibility:  | status: Not started");
     expect(instructions("activity", "2026-12-10", ["Meetings"], rows)).toContain("Updating existing rows");
     expect(instructions("activity", "2026-12-10", ["Meetings"])).not.toContain("Updating existing rows");
   });

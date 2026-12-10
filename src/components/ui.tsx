@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
-import type { Priority } from "@/lib/sheet";
 import { PMUS, type PmuId } from "@/lib/users";
 
 const base =
@@ -38,15 +37,6 @@ export function PmuBadge({ pmu, size = "md" }: { pmu: PmuId; size?: "sm" | "md" 
       style={{ background: `linear-gradient(135deg, hsl(${hue} 70% 46%), hsl(${hue + 25} 70% 38%))` }}
     >
       {short}
-    </span>
-  );
-}
-
-export function PriorityChip({ priority }: { priority: Priority | null }) {
-  if (!priority) return null;
-  return (
-    <span className={`pr-${priority} inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold`}>
-      {priority}
     </span>
   );
 }

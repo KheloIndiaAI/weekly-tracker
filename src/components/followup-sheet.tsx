@@ -5,9 +5,9 @@ import { formatDay, relativeTime } from "@/lib/dates";
 import { navigate } from "@/lib/router";
 import { cadenceOf, nextAfterDone, nextFollowup, type Cadence, type Followup, type FollowupLogEntry, type TrackedItem } from "@/lib/tracking";
 import { PMUS } from "@/lib/users";
-import { FollowupLabel, openInSheet, TimelineChip, UpdatedLabel } from "./item-card";
+import { FollowupLabel, openInSheet, StateChip, UpdatedLabel } from "./item-card";
 import { useToast } from "./toast";
-import { btn, field, label, PmuBadge, PriorityChip, Segmented, Sheet } from "./ui";
+import { btn, field, label, PmuBadge, Segmented, Sheet } from "./ui";
 
 type Choice = "auto" | Cadence;
 
@@ -101,13 +101,11 @@ export function FollowupSheet({
       <div className="space-y-5">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <PriorityChip priority={item.priority} />
-            <TimelineChip item={item} />
+            <StateChip item={item} />
           </div>
           <p className="mt-2 font-semibold leading-snug">{item.title}</p>
           {item.detail && <p className="mt-0.5 text-sm text-muted">{item.detail}</p>}
-          {(item.owner || item.responsibility) && <p className="mt-0.5 text-xs text-muted">{[item.owner, item.responsibility].filter(Boolean).join(" · ")}</p>}
-          {item.due && <p className="mt-1 text-xs text-muted">Due {formatDay(item.due)}</p>}
+          {item.responsibility && <p className="mt-0.5 text-xs text-muted">{item.responsibility}</p>}
         </div>
 
         {(item.status || item.nextSteps) && (
@@ -148,7 +146,7 @@ export function FollowupSheet({
           />
           <p className="mt-1.5 text-xs text-muted">
             {choice === "auto"
-              ? `Auto means ${auto === "daily" ? "daily, because it is critical, overdue or due within 3 days" : "weekly, because it isn't pressing"}.`
+              ? `Auto means ${auto}.`
               : choice === "off"
                 ? "It stays off both lists until you turn it back on."
                 : `It comes up on the ${choice} list.`}

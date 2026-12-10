@@ -26,6 +26,17 @@ export function addDays(iso: string, days: number): string {
   return new Date(toUTC(iso) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
+/** The Monday of the week a date is in. */
+export function mondayOf(iso: string): string {
+  return addDays(iso, -((new Date(toUTC(iso)).getUTCDay() + 6) % 7));
+}
+
+/** The week an upload belongs to: the one it is made in, under the date that week's sheet already has, if it has one. */
+export function uploadWeek(existing: string[], today: string): string {
+  const monday = mondayOf(today);
+  return existing.find((week) => mondayOf(week) === monday) ?? monday;
+}
+
 /** "03-Dec-2026", the format the Excel sheet uses. */
 export function formatSheetDate(iso: string): string {
   const [y, m, d] = iso.split("-");

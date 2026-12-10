@@ -3,30 +3,19 @@ import { formatDay, relativeTime } from "@/lib/dates";
 import { navigate } from "@/lib/router";
 import { cadenceOf, daysSinceUpdate, nextFollowup, type TrackedItem } from "@/lib/tracking";
 import { PMUS } from "@/lib/users";
-import { btn, PmuBadge, PriorityChip } from "./ui";
+import { PriorityMark, StarButton } from "./priority";
+import { btn, PmuBadge } from "./ui";
 
 /** Days a PMU can leave an open item untouched before it is flagged. */
 export const STALE_DAYS = 7;
 
-export function timelineLabel(item: TrackedItem): string {
-  if (item.done) return "Done";
-  if (item.daysLeft === null) return "No timeline";
-  if (item.daysLeft < 0) return `Overdue by ${-item.daysLeft} d`;
-  if (item.daysLeft === 0) return "Due today";
-  if (item.daysLeft <= 3) return `Due in ${item.daysLeft} d`;
-  return `Due ${formatDay(item.due!, true)}`;
-}
-
-const TONE = {
-  overdue: "bg-danger-soft text-danger",
-  soon: "bg-warn-soft text-warn",
-  later: "bg-raised text-ink",
-  none: "border border-dashed border-line-strong text-muted",
-  done: "bg-good-soft text-good",
-} as const;
-
-export function TimelineChip({ item }: { item: TrackedItem }) {
-  return <span className={`inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ${TONE[item.tone]}`}>{timelineLabel(item)}</span>;
+/** "Done" or "Open". */
+export function StateChip({ item }: { item: TrackedItem }) {
+  return (
+    <span className={`inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ${item.done ? "bg-good-soft text-good" : "bg-raised text-ink"}`}>
+      {item.done ? "Done" : "Open"}
+    </span>
+  );
 }
 
 /** "Updated 2 d ago", or a warning once an open item has gone quiet. */
@@ -98,7 +87,7 @@ export function FollowupNote({ item, forPmu = false, compact = false }: { item: 
 }
 
 /** The path that opens the item in its PMU's own sheet. */
-export const openInSheet = (item: TrackedItem) => `/${item.pmu}?week=${item.weekOf}&row=${item.rowId}`;
+export const openInSheet = (item: Pick<TrackedItem, "pmu" | "weekOf" | "rowId">) => `/${item.pmu}?week=${item.weekOf}&row=${item.rowId}`;
 
 export function ItemCard({
   item,
@@ -107,6 +96,8 @@ export function ItemCard({
   onFollowedUp,
   showSection = true,
   forPmu = false,
+  star,
+  priority = false,
 }: {
   item: TrackedItem;
   today: string;
@@ -116,25 +107,31 @@ export function ItemCard({
   showSection?: boolean;
   /** Shown to a PMU: what the admin sees of the item, without the admin's own follow-up notes and buttons. */
   forPmu?: boolean;
+  /** The admin's star for today's priorities. */
+  star?: { marked: boolean; toggle: () => void };
+  /** Marks one of today's priorities where there is no star to click. */
+  priority?: boolean;
 }) {
   return (
     <article className="rounded-2xl border border-line bg-surface p-3.5 shadow-sm sm:p-4">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <PmuBadge pmu={item.pmu} size="sm" />
-        <span className="min-w-0 flex-1 truncate text-xs text-muted">
+        <span className="min-w-0 truncate text-xs text-muted">
           {PMUS[item.pmu].name}
-          {showSection ? ` · ${item.section}` : ""} · #{item.serial}
+          {showSection ? ` · ${item.section}` : ""}
         </span>
-        <PriorityChip priority={item.priority} />
-        <TimelineChip item={item} />
+        {star && <StarButton small marked={star.marked} task={item.title} onToggle={star.toggle} className="-mr-1" />}
+        {priority && <PriorityMark />}
+        <span className="text-xs text-muted">#{item.serial}</span>
+        <span className="ml-auto">
+          <StateChip item={item} />
+        </span>
       </div>
 
       <button type="button" onClick={onOpen} className="mt-2 block w-full text-left">
         <p className="font-semibold leading-snug">{item.title || "(untitled)"}</p>
         {item.detail && <p className="mt-0.5 line-clamp-2 text-sm text-muted">{item.detail}</p>}
-        {(item.owner || item.responsibility) && (
-          <p className="mt-0.5 text-xs text-muted">{[item.owner, item.responsibility].filter(Boolean).join(" · ")}</p>
-        )}
+        {item.responsibility && <p className="mt-0.5 text-xs text-muted">{item.responsibility}</p>}
       </button>
 
       {(item.status || item.nextSteps) && (

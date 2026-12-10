@@ -21,40 +21,46 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { RowViewer, type CommentActions } from "@/components/comments";
+import { CommentPanel, CommentPreview, type CommentActions } from "@/components/comments";
+import { RowViewer } from "@/components/row-viewer";
 import { RowEditor, SectionEditor, type RowAction } from "@/components/editors";
+import { Pagination, usePaging, usePrinting } from "@/components/pagination";
 import { SheetCards, SheetTable } from "@/components/sheet-views";
 import { useToast } from "@/components/toast";
 import { btn, card, Empty, field, label, Menu, MenuItem, PmuBadge, Segmented, Sheet } from "@/components/ui";
 import { api } from "@/lib/api";
 import { indexComments, type Comment } from "@/lib/comments";
-import { addDays, daysBetween, formatDay, formatSheetDate, relativeTime, todayISO, weekRange, weekTitle } from "@/lib/dates";
-import { exportFileName, exportWorkbook, importWorkbook, type ImportResult } from "@/lib/excel";
+import { addDays, daysBetween, formatDay, formatSheetDate, relativeTime, todayISO, uploadWeek, weekRange, weekTitle } from "@/lib/dates";
+import { exportFileName, exportWorkbook, importWorkbook } from "@/lib/excel";
+import type { ImportResult } from "@/lib/import-rows";
+import { importPdf } from "@/lib/pdf";
 import { setQuery, useSearch } from "@/lib/router";
+import { matchesWords } from "@/lib/search";
+import { isResponsible, officersOf, UNASSIGNED } from "@/lib/officers";
+import { pageSections } from "@/lib/paging";
+import { setPriority, usePriorityRows } from "@/lib/priority-data";
 import {
   applyOp,
   blankRow,
-  dueTone,
   findRow,
   isDone,
   newId,
-  PRIORITIES,
   SECTION_NAME,
   serials,
   weekStats,
   type FillCell,
   type Op,
-  type Priority,
   type Row,
   type RowFields,
   type Section,
   type Week,
+  groupTones,
 } from "@/lib/sheet";
 import { canEdit, PMUS, type PmuId, type User } from "@/lib/users";
 import { AddToSheet } from "@/components/add-to-sheet";
 import type { DraftRow, RowUpdate } from "@/lib/ai-rows";
 
-type Filter = "all" | "open" | "done" | "overdue" | "commented" | Priority;
+type Filter = "all" | "today" | "open" | "done" | "commented";
 type ViewMode = "sheet" | "cards";
 
 const VIEW_KEY = "view-mode";
@@ -76,17 +82,7 @@ type Editing =
   | { kind: "addNote" }
   | null;
 
-function matches(row: Row, query: string): boolean {
-  if (!query) return true;
-  const hay = [row.component, row.task, row.owner, row.responsibility, row.status, row.nextSteps, row.priority ?? ""]
-    .join("\n")
-    .toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((word) => hay.includes(word));
-}
+const matches = (row: Row, query: string) => matchesWords([row.component, row.task, row.responsibility, row.status, row.nextSteps].join("\n"), query);
 
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -124,6 +120,8 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   const [flashId, setFlashId] = useState<string | null>(null);
   const [query, setQueryText] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  /** The officer or team the sheet is narrowed to; "" for everyone. */
+  const [officer, setOfficer] = useState("");
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 767px)").matches);
   // Phones remember their own choice, and start on the whole sheet fitted to the screen.
   const viewKey = narrow ? PHONE_VIEW_KEY : VIEW_KEY;
@@ -141,9 +139,12 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   );
   const readOnly = !editable || access === "view";
   const [comments, setComments] = useState<Comment[]>([]);
+  /** The row whose conversation is open. */
+  const [commentsFor, setCommentsFor] = useState<string | null>(null);
 
   const weekRef = useRef(week);
   weekRef.current = week;
+  const { rowIds: priorities, setRowIds: setPriorities, refresh: refreshPriorities } = usePriorityRows(pmu);
   const queue = useRef<{ weekOf: string; ops: Op[] }[]>([]);
   const sending = useRef(false);
 
@@ -160,13 +161,38 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     setTimeout(() => setFlashId((current) => (current === id ? null : current)), 1700);
   };
 
+  const showAll = () => {
+    setFilter("all");
+    setQueryText("");
+    setOfficer("");
+  };
+
   // Arriving from the admin's lists, or from "How admin sees it": show which row was meant.
   const search = useSearch();
   useEffect(() => {
-    const wanted = new URLSearchParams(search).get("row");
+    const params = new URLSearchParams(search);
+    const wanted = params.get("row");
     if (!wanted || !week) return;
+    // A notification can ask for the latest week while an older one is open.
+    const asked = params.get("week");
+    if (asked && asked !== week.weekOf && weeks?.includes(asked)) {
+      void loadWeek(asked);
+      return;
+    }
+    const cell = params.get("comments");
     setQuery("row", null);
+    setQuery("comments", null);
+    showAll();
     setTimeout(() => flash(wanted), 400);
+    if (cell) {
+      // The comment may be newer than the ones already loaded.
+      api<{ comments: Comment[] }>(`/api/pmus/${pmu}/weeks/${week.weekOf}/comments`)
+        .then(({ comments: notes }) => {
+          setComments(notes);
+          setCommentsFor(wanted);
+        })
+        .catch(fail);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, week]);
 
@@ -261,6 +287,8 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
       if (queue.current.length === 0) {
         if (weekRef.current?.weekOf === saved.weekOf) setWeek(saved);
         setSaving("idle");
+        // A task just marked done has lost its priority.
+        void refreshPriorities();
       } else {
         void flush();
       }
@@ -271,7 +299,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
       fail(err);
       void loadWeek(weekOf);
     }
-  }, [pmu, fail, loadWeek]);
+  }, [pmu, fail, loadWeek, refreshPriorities]);
 
   const dispatch = useCallback(
     (...ops: Op[]) => {
@@ -296,11 +324,11 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
 
   const commentActions: CommentActions = {
     me: user.id,
-    onAdd: async (rowId, cell, body) => {
+    onAdd: async (rowId, body) => {
       const weekOf = weekRef.current?.weekOf;
       if (!weekOf) return false;
       try {
-        const { comment } = await api<{ comment: Comment }>(`/api/pmus/${pmu}/weeks/${weekOf}/comments`, "POST", { rowId, cell, body });
+        const { comment } = await api<{ comment: Comment }>(`/api/pmus/${pmu}/weeks/${weekOf}/comments`, "POST", { rowId, body });
         setComments((list) => [...list, comment]);
         return true;
       } catch (err) {
@@ -327,6 +355,14 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     },
   };
   const notes = useMemo(() => indexComments(comments), [comments]);
+  // Every login reads and writes comments in a column on the right of the sheet. It is left off paper, where the
+  // sheet keeps its own columns.
+  const printing = usePrinting();
+  const commentColumn = printing
+    ? undefined
+    : (rowId: string, compact: boolean) => (
+        <CommentPreview comments={comments.filter((c) => c.rowId === rowId)} compact={compact} serial={serial.get(rowId) ?? null} onOpen={() => setCommentsFor(rowId)} />
+      );
   const openComments = comments.filter((c) => !c.resolvedAt && findRow(week?.sections ?? [], c.rowId)).length;
 
   const switchAccess = (value: "edit" | "view") => {
@@ -338,40 +374,84 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   // ---------- Derived ----------
 
   const serial = useMemo(() => serials(week?.sections ?? []), [week]);
-  const stats = useMemo(() => (week ? weekStats(week, today) : null), [week, today]);
+  const stats = useMemo(() => (week ? weekStats(week) : null), [week]);
   const suggestions = useMemo(() => {
     const rows = week?.sections.flatMap((s) => s.rows) ?? [];
     const unique = (values: string[]) => [...new Set(values.map((v) => v.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     return {
-      owners: unique(rows.map((r) => r.owner)),
       people: unique(rows.map((r) => r.responsibility)),
       components: unique(rows.map((r) => r.component)),
     };
   }, [week]);
 
-  const filtered = query.trim() !== "" || filter !== "all";
+  // Priorities only mean something on the latest week. Everyone who opens the sheet sees them; only the super admin sets them.
+  const latest = week !== null && weeks?.[0] === week.weekOf;
+  const canStar = !user.pmu && latest;
+  const marked = useMemo(() => new Set(latest ? priorities : []), [latest, priorities]);
+  // Only the Khelo India login filters by officer or team.
+  const canPickOfficer = user.pmu === "khelo-india";
+  const officers = useMemo(() => (canPickOfficer ? officersOf(week?.sections.flatMap((s) => s.rows) ?? []) : []), [canPickOfficer, week]);
+  const unassigned = canPickOfficer ? (week?.sections.flatMap((s) => s.rows).filter((row) => isResponsible(row, UNASSIGNED)).length ?? 0) : 0;
+  const officerName = officer === UNASSIGNED ? "Not assigned" : officers.find((o) => o.key === officer)?.name;
+  // A week that doesn't name the chosen person shows everyone.
+  useEffect(() => {
+    if (officer && week && !officerName) setOfficer("");
+  }, [officer, week, officerName]);
+  // The filter chips count the chosen officer's rows.
+  const counted = (week?.sections.flatMap((s) => s.rows) ?? []).filter((row) => !officer || isResponsible(row, officer));
+  const doneCount = counted.filter(isDone).length;
+  const todayCount = counted.filter((row) => marked.has(row.id) && !isDone(row)).length;
+  const toggleStar = (rowId: string) => {
+    const on = !marked.has(rowId);
+    setPriorities((list) => (on ? [...list, rowId] : list.filter((id) => id !== rowId)));
+    setPriority(pmu, rowId, on)
+      .catch(fail)
+      .finally(() => void refreshPriorities());
+  };
+  // An older week has no Priorities filter, so it falls back to showing everything.
+  useEffect(() => {
+    if (filter === "today" && week && !latest) setFilter("all");
+  }, [filter, week, latest]);
+
+  const filtered = query.trim() !== "" || filter !== "all" || officer !== "";
   const visible = useMemo(() => {
     if (!week) return [];
     if (!filtered) return week.sections;
     const keep = (row: Row) => {
       if (!matches(row, query.trim())) return false;
+      if (officer && !isResponsible(row, officer)) return false;
       switch (filter) {
         case "all":
           return true;
+        case "today":
+          return marked.has(row.id) && !isDone(row);
         case "open":
           return !isDone(row);
         case "done":
           return isDone(row);
-        case "overdue":
-          return dueTone(row, week.weekOf, today) === "overdue";
         case "commented":
           return (notes.openByRow.get(row.id) ?? 0) > 0;
-        default:
-          return row.priority === filter && !isDone(row);
       }
     };
     return week.sections.map((s) => ({ ...s, rows: s.rows.filter(keep) })).filter((s) => s.rows.length > 0);
-  }, [week, query, filter, filtered, today, notes]);
+  }, [week, query, filter, officer, filtered, notes, marked]);
+  // The admin's stars are buttons; a PMU just sees which of its tasks have one.
+  const star = canStar ? { marked, toggle: toggleStar } : marked.size > 0 ? { marked } : undefined;
+  const paging = usePaging(
+    visible.reduce((n, s) => n + s.rows.length, 0),
+    { storageKey: "sheet", resetKey: [week?.weekOf, filter, query, officer].join("|") }
+  );
+  const paged = useMemo(() => (printing ? visible : pageSections(visible, paging.start, paging.size)), [printing, visible, paging.start, paging.size]);
+  // A row that was just added, moved or asked for may be on another page.
+  useEffect(() => {
+    if (!flashId) return;
+    const index = visible.flatMap((s) => s.rows).findIndex((row) => row.id === flashId);
+    if (index >= 0) paging.setPage(Math.floor(index / paging.size) + 1);
+    // Only when a row is pointed out, so that turning the page afterwards isn't undone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flashId]);
+  // Taken from the whole sheet, so a group keeps its colour while the rows are filtered.
+  const tones = useMemo(() => groupTones(week?.sections ?? []), [week]);
   const visibleCount = visible.reduce((n, s) => n + s.rows.length, 0);
 
   // ---------- Actions ----------
@@ -431,16 +511,10 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
 
     for (const draft of drafts) {
       const sectionId = sectionFor(draft.group);
-      const days = draft.dueDate ? daysBetween(current.weekOf, draft.dueDate) + 1 : null;
       const row = blankRow({
         component: tracker ? "" : draft.component,
         task: draft.task,
-        owner: tracker ? draft.owner : "",
         responsibility: tracker ? draft.responsibility : "",
-        priority: tracker ? draft.priority : null,
-        // A date on or after the sheet's date is kept as a day count, like the Excel formula; an earlier one stays fixed.
-        days: tracker && days !== null && days >= 1 ? days : null,
-        dueDate: tracker && draft.dueDate && (days ?? 0) < 1 ? draft.dueDate : null,
         status: draft.status,
         nextSteps: draft.nextSteps,
       });
@@ -466,16 +540,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
 ${update.status}`;
       }
       if (update.nextSteps && update.nextSteps !== row.nextSteps) patch.nextSteps = update.nextSteps;
-      if (tracker) {
-        if (update.owner && update.owner !== row.owner) patch.owner = update.owner;
-        if (update.responsibility && update.responsibility !== row.responsibility) patch.responsibility = update.responsibility;
-        if (update.priority && update.priority !== row.priority) patch.priority = update.priority;
-        if (update.dueDate) {
-          const days = daysBetween(current.weekOf, update.dueDate) + 1;
-          if (days >= 1) Object.assign(patch, { days, dueDate: null });
-          else Object.assign(patch, { days: null, dueDate: update.dueDate });
-        }
-      }
+      if (tracker && update.responsibility && update.responsibility !== row.responsibility) patch.responsibility = update.responsibility;
       const keys = Object.keys(patch) as (keyof RowFields)[];
       if (keys.length === 0) continue;
       const before = found.row;
@@ -489,8 +554,7 @@ ${update.status}`;
 
     if (ops.length === 0) return 0;
     dispatch(...ops);
-    setFilter("all");
-    setQueryText("");
+    showAll();
     flash(changed[0] ?? added[0]);
     const parts = [
       added.length > 0 && `Added ${added.length} ${added.length === 1 ? "row" : "rows"}`,
@@ -580,8 +644,7 @@ ${update.status}`;
       setWeek(created);
       setQuery("week", created.weekOf);
       setEditing(null);
-      setFilter("all");
-      setQueryText("");
+      showAll();
       return true;
     } catch (err) {
       fail(err);
@@ -625,18 +688,11 @@ ${update.status}`;
 
   const chips: { key: Filter; label: string; count: number; tone: string }[] = stats
     ? [
-        { key: "all", label: "All", count: stats.total, tone: "" },
-        ...(tracker
-          ? PRIORITIES.filter((p) => p !== "Low" || stats.open.Low > 0).map((p) => ({
-              key: p as Filter,
-              label: p,
-              count: stats.open[p],
-              tone: `pr-${p}`,
-            }))
-          : [{ key: "open" as Filter, label: "Open", count: stats.total - stats.done, tone: "" }]),
-        ...(tracker ? [{ key: "overdue" as Filter, label: "Overdue", count: stats.overdue, tone: "text-danger" }] : []),
-        { key: "done", label: "Done", count: stats.done, tone: "text-good" },
-        ...(openComments > 0 ? [{ key: "commented" as Filter, label: "Comments", count: notes.openByRow.size, tone: "bg-warn-soft text-warn" }] : []),
+        { key: "all", label: "All", count: counted.length, tone: "" },
+        ...(latest ? [{ key: "today" as Filter, label: "Priorities", count: todayCount, tone: "" }] : []),
+        { key: "open", label: "Open", count: counted.length - doneCount, tone: "" },
+        { key: "done", label: "Done", count: doneCount, tone: "text-good" },
+        ...(openComments > 0 ? [{ key: "commented" as Filter, label: "Comments", count: counted.filter((row) => notes.openByRow.has(row.id)).length, tone: "bg-warn-soft text-warn" }] : []),
       ]
     : [];
 
@@ -647,7 +703,7 @@ ${update.status}`;
     <div>
       <div className="print-only mb-2">
         <h1 className="text-center text-lg font-bold">
-          {info.name} {tracker ? "Weekly Tracker" : "Priority Activity List"} ({week ? weekTitle(week.weekOf) : ""})
+          {info.name} {tracker ? "Activity Tracker" : "Priority Activity List"} ({week ? weekTitle(week.weekOf) : ""}){officerName ? ` - ${officerName}` : ""}
         </h1>
         {tracker && week && <p className="text-center text-xs">Week date: {formatSheetDate(week.weekOf)}</p>}
       </div>
@@ -657,7 +713,7 @@ ${update.status}`;
           <PmuBadge pmu={pmu} size="lg" />
           <div className="min-w-0">
             <h1 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{info.name}</h1>
-            <p className="truncate text-sm text-muted">{tracker ? "Weekly action tracker" : "Priority activity list"}</p>
+            <p className="truncate text-sm text-muted">{tracker ? "Activity tracker" : "Priority activity list"}</p>
           </div>
         </div>
 
@@ -719,7 +775,7 @@ ${update.status}`;
           ) : (
             <span
               className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-raised px-3 text-sm font-medium text-muted"
-              title="The super admin views PMU sheets and can comment on any row or cell."
+              title="The super admin views PMU sheets and can comment on them."
             >
               <Eye className="h-4 w-4" aria-hidden /> View only
             </span>
@@ -755,7 +811,7 @@ ${update.status}`;
                     </MenuItem>
                     <div className="my-1 h-px bg-line" />
                     <MenuItem icon={<FileUp />} onClick={() => (close(), setEditing({ kind: "import" }))}>
-                      Import from Excel
+                      Import Excel or PDF
                     </MenuItem>
                   </>
                 )}
@@ -789,14 +845,14 @@ ${update.status}`;
         <Empty title={`No sheet for ${info.name} yet`}>
           {readOnly ? (
             <p>
-              {editable ? "Switch to Edit to import an Excel file or start a week." : `The ${info.name} team hasn't added a sheet yet.`}
+              {editable ? "Switch to Edit to import an Excel or PDF file, or start a week." : `The ${info.name} team hasn't added a sheet yet.`}
             </p>
           ) : (
           <>
-          <p>Bring in last week’s Excel file, or start an empty sheet for this week.</p>
+          <p>Bring in last week’s Excel or PDF file, or start an empty sheet for this week.</p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <button type="button" className={btn.primary} onClick={() => setEditing({ kind: "import" })}>
-              <FileUp className="h-4 w-4" aria-hidden /> Import from Excel
+              <FileUp className="h-4 w-4" aria-hidden /> Import Excel or PDF
             </button>
             <button type="button" className={btn.secondary} onClick={() => setEditing({ kind: "newWeek" })}>
               <CalendarPlus className="h-4 w-4" aria-hidden /> Start an empty week
@@ -829,7 +885,23 @@ ${update.status}`;
                 </button>
               )}
             </div>
-            <div className="no-scrollbar -mx-3 flex min-w-0 gap-1.5 overflow-x-auto px-3 max-sm:order-last max-sm:basis-[calc(100%+1.5rem)] sm:mx-0 sm:flex-1 sm:px-0" role="group" aria-label="Filter rows">
+            {canPickOfficer && (
+              <select
+                className={`${field} min-h-9 max-sm:basis-full sm:w-64`}
+                aria-label="Filter by responsibility (officer or team)"
+                value={officer}
+                onChange={(event) => setOfficer(event.target.value)}
+              >
+                <option value="">All officers / teams</option>
+                {officers.map((o) => (
+                  <option key={o.key} value={o.key}>
+                    {o.name} ({o.rows})
+                  </option>
+                ))}
+                {unassigned > 0 && <option value={UNASSIGNED}>Not assigned ({unassigned})</option>}
+              </select>
+            )}
+            <div className={`no-scrollbar -mx-3 flex min-w-0 gap-1.5 overflow-x-auto px-3 max-sm:order-last max-sm:basis-[calc(100%+1.5rem)] sm:mx-0 sm:flex-1 sm:px-0 ${canPickOfficer ? "sm:max-2xl:order-last sm:max-2xl:basis-full" : ""}`} role="group" aria-label="Filter rows">
             {chips.map((chip) => (
               <button
                 key={chip.key}
@@ -862,7 +934,7 @@ ${update.status}`;
           {filtered && (
             <p className="no-print mb-2 text-sm text-muted">
               Showing {visibleCount} of {stats?.total ?? 0} rows.{" "}
-              <button type="button" className="font-semibold text-accent-ink underline" onClick={() => (setFilter("all"), setQueryText(""))}>
+              <button type="button" className="font-semibold text-accent-ink underline" onClick={showAll}>
                 Show all
               </button>
             </p>
@@ -882,11 +954,17 @@ ${update.status}`;
               )}
             </Empty>
           ) : visibleCount === 0 && filtered ? (
-            <Empty title="Nothing matches">
-              <p>Try other words, or clear the filter.</p>
-            </Empty>
+            filter === "today" && !query.trim() ? (
+              <Empty title="No priorities for today">
+                <p>{canStar ? "Star a task to add it here." : "The admin hasn't marked any task for today."}</p>
+              </Empty>
+            ) : (
+              <Empty title="Nothing matches">
+                <p>Try other words, or clear the filter.</p>
+              </Empty>
+            )
           ) : (
-            <>
+            <div className="scroll-mt-20 space-y-3">
               <div className={`screen-sheet ${mode === "sheet" ? "" : "hidden"}`}>
                 {narrow && (
                   <div className="no-print mb-2 flex items-center justify-between gap-2 text-xs text-muted">
@@ -917,14 +995,14 @@ ${update.status}`;
                 <SheetTable
                   zoom={narrow ? zoom : undefined}
                   layout={layout}
-                  weekOf={week.weekOf}
-                  today={today}
-                  sections={visible}
+                  sections={paged}
+                  tones={tones}
+                  star={star}
                   serial={serial}
                   filtered={filtered}
                   flashId={flashId}
                   readOnly={readOnly}
-                  notes={notes}
+                  commentColumn={commentColumn}
                   onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell })}
                   onEditCell={(rowId, patch) => dispatch({ type: "updateRow", rowId, patch })}
                   onOpenSection={(sectionId) => setEditing({ kind: "section", sectionId })}
@@ -934,20 +1012,21 @@ ${update.status}`;
               <div className={`screen-cards ${mode === "cards" ? "" : "hidden"}`}>
                 <SheetCards
                   layout={layout}
-                  weekOf={week.weekOf}
-                  today={today}
-                  sections={visible}
+                  sections={paged}
+                  tones={tones}
+                  star={star}
                   serial={serial}
                   filtered={filtered}
                   flashId={flashId}
                   readOnly={readOnly}
-                  notes={notes}
+                  commentColumn={commentColumn}
                   onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell })}
                   onOpenSection={(sectionId) => setEditing({ kind: "section", sectionId })}
                   onAddRow={(sectionId) => startNewRow(sectionId)}
                 />
               </div>
-            </>
+              <Pagination paging={paging} />
+            </div>
           )}
         </>
       )}
@@ -979,12 +1058,9 @@ ${update.status}`;
           key={editingRow.row.id}
           row={editingRow.row}
           layout={layout}
-          weekOf={week.weekOf}
           sectionName={editingRow.section.component}
           serial={serial.get(editingRow.row.id) ?? null}
-          comments={comments.filter((c) => c.rowId === editingRow.row.id)}
           focusCell={editing.cell}
-          actions={commentActions}
           onEdit={editable ? () => setEditing({ kind: "row", rowId: editingRow.row.id, edit: true }) : undefined}
           onClose={() => setEditing(null)}
         />
@@ -998,16 +1074,12 @@ ${update.status}`;
           layout={layout}
           sections={week.sections}
           sectionId={editingRow.section.id}
-          weekOf={week.weekOf}
           suggestions={suggestions}
           position={{
             serial: serial.get(editingRow.row.id) ?? null,
             first: week.sections[0].rows[0]?.id === editingRow.row.id,
             last: week.sections.at(-1)?.rows.at(-1)?.id === editingRow.row.id,
           }}
-          comments={comments.filter((c) => c.rowId === editingRow.row.id)}
-          commentActions={commentActions}
-          focusCell={editing.cell ?? null}
           onSave={(fields, sectionId) => saveRow(editingRow.row.id, fields, sectionId)}
           onAction={(action) => rowAction(editingRow.row.id, action)}
           onClose={() => setEditing(null)}
@@ -1022,7 +1094,6 @@ ${update.status}`;
           layout={layout}
           sections={week.sections}
           sectionId={editing.sectionId}
-          weekOf={week.weekOf}
           suggestions={suggestions}
           position={{ serial: null, first: true, last: true }}
           onSave={(fields, sectionId) => {
@@ -1071,6 +1142,18 @@ ${update.status}`;
         <AddToSheet pmu={pmu} weekOf={week.weekOf} layout={layout} onApply={applyNote} onClose={() => setEditing(null)} />
       )}
 
+      {week && commentsFor && findRow(week.sections, commentsFor) && (
+        <CommentPanel
+          rowId={commentsFor}
+          title={`Comments on row ${serial.get(commentsFor) ?? ""}`}
+          subtitle={findRow(week.sections, commentsFor)!.section.component}
+          comments={comments.filter((c) => c.rowId === commentsFor)}
+          layout={layout}
+          actions={commentActions}
+          onClose={() => setCommentsFor(null)}
+        />
+      )}
+
       {editing?.kind === "newWeek" && (
         <NewWeekSheet
           latest={weeks?.[0] ?? null}
@@ -1086,7 +1169,6 @@ ${update.status}`;
         <ImportSheet
           pmu={pmu}
           existing={weeks ?? []}
-          fallbackWeek={week?.weekOf ?? null}
           onImport={createWeek}
           onClose={() => setEditing(null)}
         />
@@ -1146,7 +1228,7 @@ function NewWeekSheet({
           <input type="date" className={`${field} min-h-11`} value={weekOf} onChange={(event) => setWeekOf(event.target.value)} />
           {weekOf && (
             <span className={`mt-1 block text-xs ${taken ? "text-danger" : "text-muted"}`}>
-              {taken ? "A sheet for this week already exists." : `${weekRange(weekOf)}${tracker ? " · day counts are worked out from this date" : ""}`}
+              {taken ? "A sheet for this week already exists." : weekRange(weekOf)}
             </span>
           )}
         </label>
@@ -1157,7 +1239,7 @@ function NewWeekSheet({
               <span>
                 <span className="block text-sm font-medium">Carry over rows from {tracker ? `the week of ${formatDay(current.weekOf)}` : weekRange(current.weekOf)}</span>
                 <span className="block text-xs text-muted">
-                  Status and next steps come along for you to update.{tracker ? " Due dates stay the same; day counts become days left." : ""}
+                  Status and next steps come along for you to update.
                 </span>
               </span>
             </label>
@@ -1180,22 +1262,22 @@ function NewWeekSheet({
 function ImportSheet({
   pmu,
   existing,
-  fallbackWeek,
   onImport,
   onClose,
 }: {
   pmu: PmuId;
   existing: string[];
-  fallbackWeek: string | null;
   onImport: (body: { weekOf: string; sections: Section[]; replace: boolean }) => Promise<boolean>;
   onClose: () => void;
 }) {
   const layout = PMUS[pmu].layout;
   const [result, setResult] = useState<(ImportResult & { fileName: string }) | null>(null);
-  const [weekOf, setWeekOf] = useState(fallbackWeek ?? todayISO());
+  // An upload is saved as the week it is made in, whatever date the file carries.
+  const [weekOf, setWeekOf] = useState(() => uploadWeek(existing, todayISO()));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const taken = existing.includes(weekOf);
+  const isPdf = (name: string) => /\.pdf$/i.test(name);
 
   const read = async (file: File | undefined) => {
     if (!file) return;
@@ -1203,10 +1285,9 @@ function ImportSheet({
     setResult(null);
     setBusy(true);
     try {
-      const parsed = await importWorkbook(await file.arrayBuffer(), layout);
+      const parsed = await (isPdf(file.name) ? importPdf : importWorkbook)(await file.arrayBuffer(), layout);
       if (parsed.rowCount === 0) throw new Error("No rows were found under the header.");
       setResult({ ...parsed, fileName: file.name });
-      if (parsed.weekOf) setWeekOf(parsed.weekOf);
     } catch (err) {
       setError(err instanceof Error ? err.message : "That file couldn't be read.");
     } finally {
@@ -1216,8 +1297,8 @@ function ImportSheet({
 
   return (
     <Sheet
-      title="Import from Excel"
-      subtitle={`Brings a ${PMUS[pmu].name} sheet (.xlsx) in as a week, keeping its groups, colours and bold text.`}
+      title="Import a sheet"
+      subtitle={`Brings a ${PMUS[pmu].name} sheet (Excel or PDF) in as a week, keeping its groups, colours and bold text.`}
       onClose={onClose}
       footer={
         <div className="flex gap-2">
@@ -1227,7 +1308,7 @@ function ImportSheet({
             disabled={!result || busy || !weekOf}
             onClick={async () => {
               if (!result) return;
-              if (taken && !window.confirm(`Replace the existing sheet for ${formatDay(weekOf)} with this file?`)) return;
+              if (taken && !window.confirm(`Replace the existing sheet for ${formatDay(weekOf)} with this file? Comments and stars on that sheet will be removed.`)) return;
               setBusy(true);
               if (!(await onImport({ weekOf, sections: result.sections, replace: taken }))) setBusy(false);
             }}
@@ -1243,13 +1324,21 @@ function ImportSheet({
       <div className="space-y-5">
         <label className="flex min-h-32 cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-line-strong bg-raised/50 p-5 text-center transition-colors hover:border-accent hover:bg-accent-soft">
           <FileUp className="h-7 w-7 text-muted" aria-hidden />
-          <span className="text-sm font-semibold">{result ? result.fileName : "Choose an Excel file"}</span>
-          <span className="text-xs text-muted">{busy ? "Reading…" : ".xlsx · the first sheet with a header row is used"}</span>
-          <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" onChange={(event) => read(event.target.files?.[0])} />
+          <span className="text-sm font-semibold">{result ? result.fileName : "Choose an Excel or PDF file"}</span>
+          <span className="text-xs text-muted">{busy ? "Reading…" : ".xlsx or .pdf · a PDF must be saved from Excel or Word, not scanned"}</span>
+          <input type="file" accept=".xlsx,.pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf" className="sr-only" onChange={(event) => read(event.target.files?.[0])} />
         </label>
         {error && <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
         {result && (
           <>
+            {result.warnings?.map((warning) => (
+              <p key={warning} className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
+                {warning}
+              </p>
+            ))}
+            {isPdf(result.fileName) && (
+              <p className="text-sm text-muted">A PDF stores only how the page looks, so check the sheet once after importing.</p>
+            )}
             <div className={`${card} p-4`}>
               <p className="text-sm font-semibold">
                 Found {result.rowCount} rows in {result.sections.length} {SECTION_NAME[layout].toLowerCase()}
@@ -1268,7 +1357,7 @@ function ImportSheet({
               <span className={label}>Save as the week of</span>
               <input type="date" className={`${field} min-h-11`} value={weekOf} onChange={(event) => setWeekOf(event.target.value)} />
               <span className={`mt-1 block text-xs ${taken ? "text-warn" : "text-muted"}`}>
-                {result.weekOf ? `Date read from the file: ${formatDay(result.weekOf)}. ` : "No date found in the file. "}
+                {result.weekOf && result.weekOf !== weekOf ? `The file is dated ${formatDay(result.weekOf)}. ` : ""}
                 {taken ? "A sheet for this week exists and will be replaced." : weekRange(weekOf)}
               </span>
             </label>

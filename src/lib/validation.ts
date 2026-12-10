@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { NOTE_MAX } from "./ai-rows";
 import { isRealDate } from "./dates";
-import { FILL_CELLS, HIGHLIGHTS, PRIORITIES, TEXT_STYLES } from "./sheet";
+import { FILL_CELLS, HIGHLIGHTS, TEXT_STYLES } from "./sheet";
 
 const id = z.string().min(1).max(64);
 const text = (max: number) => z.string().max(max);
@@ -11,11 +11,7 @@ const index = z.number().int().min(0).max(10_000);
 const rowFields = {
   component: text(300),
   task: text(4000),
-  owner: text(500),
   responsibility: text(1000),
-  days: z.number().int().min(-3650).max(3650).nullable(),
-  priority: z.enum(PRIORITIES).nullable(),
-  dueDate: isoDate.nullable(),
   status: text(8000),
   nextSteps: text(8000),
   highlight: z.enum(HIGHLIGHTS),
@@ -60,7 +56,6 @@ export function formatZodError(error: z.ZodError): string {
 
 export const createCommentSchema = z.object({
   rowId: z.string().min(1).max(64),
-  cell: z.enum(FILL_CELLS).nullable(),
   body: z.string().trim().min(1, "Write a comment first.").max(2000, "Keep comments under 2,000 characters."),
 });
 
@@ -83,3 +78,9 @@ export const followupDoneSchema = z.object({
   note: z.string().trim().max(1000, "Keep the note under 1,000 characters.").default(""),
   nextOn: isoDate.nullable().optional(),
 });
+
+/** Notifications the PMU has now seen. */
+export const seenNotificationsSchema = z.object({ ids: z.array(id).min(1).max(50) });
+
+/** Some notifications, or everything up to the newest one on screen ("Clear all"). */
+export const dismissNotificationsSchema = z.union([seenNotificationsSchema, z.object({ upTo: z.string().min(1).max(40) })]);

@@ -15,7 +15,7 @@ CEO TOPS meeting held on 9 Dec, minutes to be drafted
 Site visit to Bhiwani planned for 18 Dec
 Steering Committee meeting is now confirmed for 15 Dec (updates the existing row)`,
   tracker: `Type or paste a note, such as:
-SAI Infra to submit the Gwalior velodrome DPR by 15 Dec, Sh Jeevan Babu, high priority
+SAI Infra to submit the Gwalior velodrome DPR, Sh Jeevan Babu
 Army Rowing Node proposal received, DO letter sent (updates the existing row)`,
 };
 

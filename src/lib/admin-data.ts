@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { todayISO } from "./dates";
+import type { Priority } from "./priorities";
+import { setPriority, usePriorityRows } from "./priority-data";
 import type { Week } from "./sheet";
 import type { PmuId } from "./users";
 import { followupLists, trackedItems, type Entry, type Followup, type TrackedItem } from "./tracking";
@@ -11,14 +13,14 @@ import { followupLists, trackedItems, type Entry, type Followup, type TrackedIte
  * here without anyone reloading.
  */
 export function useAdminData() {
-  const [data, setData] = useState<{ entries: Entry[]; followups: Followup[] } | null>(null);
+  const [data, setData] = useState<{ entries: Entry[]; followups: Followup[]; priorities: Priority[] } | null>(null);
   const [failed, setFailed] = useState<Error | null>(null);
   const [loadedAt, setLoadedAt] = useState(0);
 
   const refresh = useCallback(async () => {
     try {
-      const next = await api<{ entries: Entry[]; followups: Followup[] }>("/api/overview");
-      setData({ entries: next.entries, followups: next.followups ?? [] });
+      const next = await api<{ entries: Entry[]; followups: Followup[]; priorities: Priority[] }>("/api/overview");
+      setData({ entries: next.entries, followups: next.followups ?? [], priorities: next.priorities ?? [] });
       setFailed(null);
       setLoadedAt(Date.now());
     } catch (err) {
@@ -45,10 +47,33 @@ export function useAdminData() {
   }, []);
 
   const today = todayISO();
-  const items = useMemo<TrackedItem[]>(() => (data ? trackedItems(data.entries, data.followups, today) : []), [data, today]);
+  const items = useMemo<TrackedItem[]>(() => (data ? trackedItems(data.entries, data.followups) : []), [data]);
   const lists = useMemo(() => followupLists(items, today), [items, today]);
+  /** Keys of the items starred for today. A finished item is never one. */
+  const starred = useMemo(() => {
+    const marks = new Set((data?.priorities ?? []).map((p) => `${p.pmu}:${p.rowId}`));
+    return new Set(items.filter((i) => !i.done && marks.has(i.key)).map((i) => i.key));
+  }, [data, items]);
 
-  return { entries: data?.entries ?? null, followups: data?.followups ?? [], items, lists, today, loadedAt, failed, refresh, saveFollowup };
+  /** Stars or unstars an item at once, then saves it. */
+  const toggleStar = useCallback(
+    async ({ pmu, rowId, key }: TrackedItem) => {
+      const on = !starred.has(key);
+      setData((now) => {
+        if (!now) return now;
+        const rest = now.priorities.filter((p) => !(p.pmu === pmu && p.rowId === rowId));
+        return { ...now, priorities: on ? [...rest, { pmu, rowId }] : rest };
+      });
+      try {
+        await setPriority(pmu, rowId, on);
+      } finally {
+        await refresh();
+      }
+    },
+    [starred, refresh]
+  );
+
+  return { entries: data?.entries ?? null, followups: data?.followups ?? [], items, lists, starred, toggleStar, today, loadedAt, failed, refresh, saveFollowup };
 }
 
 export type AdminData = ReturnType<typeof useAdminData>;
@@ -91,6 +116,11 @@ export function usePmuTracking(pmu: PmuId, active: boolean) {
   }, [active, refresh]);
 
   const today = todayISO();
-  const items = useMemo<TrackedItem[]>(() => (entry ? trackedItems([entry], follows, today) : []), [entry, follows, today]);
-  return { items, today, loaded: entry !== null, failed };
+  const items = useMemo<TrackedItem[]>(() => (entry ? trackedItems([entry], follows) : []), [entry, follows]);
+  const { rowIds } = usePriorityRows(pmu, active);
+  const starred = useMemo(() => {
+    const marks = new Set(rowIds);
+    return new Set(items.filter((i) => !i.done && marks.has(i.rowId)).map((i) => i.key));
+  }, [rowIds, items]);
+  return { items, starred, today, loaded: entry !== null, failed };
 }

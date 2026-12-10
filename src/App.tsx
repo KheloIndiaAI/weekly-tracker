@@ -63,7 +63,7 @@ export function App() {
   }, [target]);
 
   useEffect(() => {
-    document.title = isPmuId(segment) ? `${PMUS[segment].name} · Weekly Tracker` : "Weekly Tracker";
+    document.title = isPmuId(segment) ? `${PMUS[segment].name} · Activity Tracker` : "Activity Tracker";
   }, [segment]);
 
   if (session.status === "loading" || target) {

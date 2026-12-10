@@ -1,8 +1,4 @@
-import { addDays, daysBetween } from "./dates";
 import type { Layout, PmuId } from "./users";
-
-export const PRIORITIES = ["Critical", "High", "Medium", "Low"] as const;
-export type Priority = (typeof PRIORITIES)[number];
 
 /** Row fill colours, as used in the Excel sheet (green marks a finished task). */
 export const HIGHLIGHTS = ["none", "green", "yellow", "orange", "red", "blue", "purple", "grey"] as const;
@@ -30,7 +26,7 @@ export const TEXT_STYLE_LABEL: Record<TextStyle, string> = {
 };
 
 /** Cells that can carry their own fill colour, as single cells do in the PMUs' sheets. */
-export const FILL_CELLS = ["component", "task", "owner", "responsibility", "days", "priority", "due", "status", "nextSteps"] as const;
+export const FILL_CELLS = ["component", "task", "responsibility", "status", "nextSteps"] as const;
 export type FillCell = (typeof FILL_CELLS)[number];
 
 export interface Row {
@@ -38,15 +34,8 @@ export interface Row {
   /** The row's own component label, used by the activity layout (SGM, NSDF). */
   component: string;
   task: string;
-  /** "Task Owner (Department)". */
-  owner: string;
   /** "Responsibility (Officer / Team)". */
   responsibility: string;
-  /** "Expected Completion (Days)", counted from the week's date. */
-  days: number | null;
-  priority: Priority | null;
-  /** A fixed completion date. When null the date is worked out from `days`. */
-  dueDate: string | null;
   status: string;
   nextSteps: string;
   /** Colour for the whole row. */
@@ -96,11 +85,7 @@ export function blankRow(patch: Partial<RowFields> = {}): Row {
     id: newId(),
     component: "",
     task: "",
-    owner: "",
     responsibility: "",
-    days: null,
-    priority: null,
-    dueDate: null,
     status: "",
     nextSteps: "",
     highlight: "none",
@@ -109,6 +94,28 @@ export function blankRow(patch: Partial<RowFields> = {}): Row {
     ...patch,
   };
 }
+
+/** Keeps only the fields a row has today, so anything stored by an older version of the app is dropped on the next save. */
+export function cleanRow(row: Row): Row {
+  const fills = Object.fromEntries(
+    Object.entries(row.fills ?? {}).filter(([key]) => (FILL_CELLS as readonly string[]).includes(key))
+  ) as Row["fills"];
+  return {
+    id: row.id,
+    component: row.component ?? "",
+    task: row.task ?? "",
+    responsibility: row.responsibility ?? "",
+    status: row.status ?? "",
+    nextSteps: row.nextSteps ?? "",
+    highlight: row.highlight ?? "none",
+    fills,
+    text: row.text ?? "normal",
+    ...(row.updatedAt ? { updatedAt: row.updatedAt } : {}),
+  };
+}
+
+export const cleanSections = (sections: Section[]): Section[] =>
+  sections.map((section) => ({ ...section, rows: section.rows.map(cleanRow) }));
 
 const clamp = (value: number, max: number) => Math.max(0, Math.min(Math.trunc(value), max));
 
@@ -183,73 +190,45 @@ export function findRow(sections: Section[], rowId: string): { section: Section;
   return null;
 }
 
-/** The "Expected Date of Completion": the fixed date, or the week's date plus the days, less one (as in Excel). */
-export function dueDateOf(row: Pick<Row, "dueDate" | "days">, weekOf: string): string | null {
-  if (row.dueDate) return row.dueDate;
-  if (row.days === null) return null;
-  return addDays(weekOf, row.days - 1);
-}
-
 export function isDone(row: Pick<Row, "highlight" | "status">): boolean {
   return row.highlight === "green" || /^\s*(done|completed?)\b/i.test(row.status);
 }
 
-export type DueTone = "overdue" | "soon" | "later" | "done" | "none";
-
-export function dueTone(row: Row, weekOf: string, today: string): DueTone {
-  const due = dueDateOf(row, weekOf);
-  if (!due) return "none";
-  if (isDone(row)) return "done";
-  const left = daysBetween(today, due);
-  if (left < 0) return "overdue";
-  return left <= 3 ? "soon" : "later";
-}
-
-/**
- * Starts a new week from an earlier one. Due dates stay where they were, so the day counts
- * become the days left from the new week's date.
- */
-export function carryForward(sections: Section[], fromWeek: string, toWeek: string, dropDone: boolean): Section[] {
-  return sections
-    .map((section) => ({
-      ...section,
-      rows: section.rows
-        .filter((row) => !(dropDone && isDone(row)))
-        .map((row) => {
-          if (row.dueDate || row.days === null) return { ...row };
-          const due = dueDateOf(row, fromWeek)!;
-          return { ...row, days: daysBetween(toWeek, due) + 1 };
-        }),
-    }))
+/** Starts a new week from an earlier one, optionally leaving out finished rows. */
+export function carryForward(sections: Section[], dropDone: boolean): Section[] {
+  return cleanSections(sections)
+    .map((section) => ({ ...section, rows: section.rows.filter((row) => !(dropDone && isDone(row))) }))
     .filter((section) => section.rows.length > 0 || !dropDone);
 }
 
 export interface WeekStats {
   total: number;
   done: number;
-  overdue: number;
-  open: Record<Priority, number>;
 }
 
-export function weekStats(week: Pick<Week, "sections" | "weekOf">, today: string): WeekStats {
-  const stats: WeekStats = { total: 0, done: 0, overdue: 0, open: { Critical: 0, High: 0, Medium: 0, Low: 0 } };
+export function weekStats(week: Pick<Week, "sections">): WeekStats {
+  const stats: WeekStats = { total: 0, done: 0 };
   for (const section of week.sections) {
     for (const row of section.rows) {
       stats.total++;
-      if (isDone(row)) {
-        stats.done++;
-        continue;
-      }
-      if (row.priority) stats.open[row.priority]++;
-      if (dueTone(row, week.weekOf, today) === "overdue") stats.overdue++;
+      if (isDone(row)) stats.done++;
     }
   }
   return stats;
 }
 
-export function normalizePriority(value: string): Priority | null {
-  const text = value.trim().toLowerCase();
-  return PRIORITIES.find((p) => p.toLowerCase() === text) ?? null;
+// ---------- Group colours ----------
+
+/** How many colours the groups take turns with: `.tone-1` onwards in styles.css. */
+const TONES = 6;
+
+/** Each group's colour by name, in sheet order, so it keeps its colour while the sheet is filtered or reordered on screen. */
+export function groupTones(sections: Section[]): Map<string, string> {
+  const tones = new Map<string, string>();
+  for (const { component } of sections) {
+    if (!tones.has(component)) tones.set(component, `tone-${(tones.size % TONES) + 1}`);
+  }
+  return tones;
 }
 
 // ---------- Layouts ----------
@@ -271,11 +250,7 @@ export const LAYOUT_COLUMNS: Record<Layout, ColumnDef[]> = {
     { key: "sno", header: "S.No.", width: 52, excel: 5.1, center: true },
     { key: "section", header: "Component", width: 136, excel: 13, center: true },
     { key: "task", header: "Immediate Action / Task", width: 300, excel: 34 },
-    { key: "owner", header: "Task Owner (Department)", width: 140, excel: 14 },
     { key: "responsibility", header: "Responsibility\n(Officer / Team)", width: 168, excel: 16 },
-    { key: "days", header: "Expected Completion (Days)", width: 96, excel: 10.8, center: true },
-    { key: "priority", header: "Priority", width: 92, excel: 9.5, center: true },
-    { key: "due", header: "Expected Date of Completion", width: 118, excel: 13.4, center: true },
     { key: "status", header: "Status", width: 300, excel: 34 },
     { key: "nextSteps", header: "Next Steps", width: 240, excel: 26 },
   ],

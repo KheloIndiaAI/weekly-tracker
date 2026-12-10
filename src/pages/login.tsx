@@ -50,7 +50,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: User, next: strin
       <div className="relative w-full max-w-sm">
         <form onSubmit={submit} className="rounded-3xl border border-line bg-surface p-6 shadow-xl sm:p-8">
           <Logo className="h-12 w-12" />
-          <h1 className="mt-4 text-2xl font-semibold tracking-tight">Weekly Tracker</h1>
+          <h1 className="mt-4 text-2xl font-semibold tracking-tight">Activity Tracker</h1>
           <p className="mt-1 text-sm text-muted">Priority activities, week by week.</p>
 
           <label htmlFor="login-id" className="mb-1.5 mt-7 block text-sm font-medium">

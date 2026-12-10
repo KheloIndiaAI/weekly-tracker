@@ -32,22 +32,16 @@ export function commentCells(layout: Layout): FillCell[] {
   return LAYOUT_COLUMNS[layout].map((c) => c.key).filter(isCommentCell);
 }
 
-export const cellKey = (rowId: string, cell: FillCell | null) => `${rowId}:${cell ?? "row"}`;
-
 export interface CommentIndex {
-  /** Open comments per row (on the row or any of its cells). */
+  /** Open comments per row. */
   openByRow: Map<string, number>;
-  /** Keys (cellKey) of cells with at least one open comment. */
-  openCells: Set<string>;
 }
 
 export function indexComments(comments: Comment[]): CommentIndex {
   const openByRow = new Map<string, number>();
-  const openCells = new Set<string>();
   for (const comment of comments) {
     if (comment.resolvedAt) continue;
     openByRow.set(comment.rowId, (openByRow.get(comment.rowId) ?? 0) + 1);
-    if (comment.cell) openCells.add(cellKey(comment.rowId, comment.cell));
   }
-  return { openByRow, openCells };
+  return { openByRow };
 }

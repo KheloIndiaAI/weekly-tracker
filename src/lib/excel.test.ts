@@ -8,7 +8,7 @@ const roundTrip = async (week: Week) => {
 };
 
 describe("Excel round trip", () => {
-  it("keeps the tracker layout: merged components, dates, priorities and fills", async () => {
+  it("keeps the tracker layout: merged components, the week date, responsibility and fills", async () => {
     const result = await roundTrip({
       pmu: "khelo-india",
       weekOf: "2026-11-20",
@@ -20,9 +20,9 @@ describe("Excel round trip", () => {
           id: "a",
           component: "Sports Infrastructure",
           rows: [
-            blankRow({ task: "Review projects", days: 14, priority: "Critical", status: "Line one\nLine two" }),
-            blankRow({ task: "Sessions", days: 8, priority: "High", status: "Done", highlight: "green" }),
-            blankRow({ task: "Portal", dueDate: "2027-01-15", priority: "Medium", text: "red" }),
+            blankRow({ task: "Review projects", responsibility: "SAI Infra", status: "Line one\nLine two" }),
+            blankRow({ task: "Sessions", status: "Done", highlight: "green" }),
+            blankRow({ task: "Portal", text: "red", fills: { responsibility: "yellow" } }),
           ],
         },
         { id: "b", component: "Misc.", rows: [blankRow({ task: "NISG deployment" })] },
@@ -33,10 +33,11 @@ describe("Excel round trip", () => {
     expect(result.rowCount).toBe(4);
     expect(result.sections.map((s) => s.component)).toEqual(["Sports Infrastructure", "Misc."]);
     const [first, second, third] = result.sections[0].rows;
-    expect(first).toMatchObject({ task: "Review projects", days: 14, priority: "Critical", dueDate: null });
+    expect(first).toMatchObject({ task: "Review projects", responsibility: "SAI Infra" });
     expect(first.status).toBe("Line one\nLine two");
     expect(second.highlight).toBe("green");
-    expect(third).toMatchObject({ dueDate: "2027-01-15", text: "red" });
+    expect(third).toMatchObject({ text: "red", fills: { responsibility: "yellow" } });
+    expect(Object.keys(first).sort()).toEqual(Object.keys(blankRow()).sort());
   });
 
   it("keeps the activity layout: group bands, row components, cell fills and bold phrases", async () => {

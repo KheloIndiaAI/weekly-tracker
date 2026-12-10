@@ -1,5 +1,5 @@
 // Keeps a recording on this device while it is being made, so a closed tab doesn't lose it.
-const DB_NAME = "weekly-tracker-recordings";
+const DB_NAME = "activity-tracker-recordings";
 const STORE = "chunks";
 
 interface Chunk {

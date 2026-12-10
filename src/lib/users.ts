@@ -3,7 +3,7 @@ export type PmuId = (typeof PMU_IDS)[number];
 
 /**
  * How a PMU's sheet is laid out, following each team's own file.
- * - "tracker" (Khelo India): components are merged cells down column B; rows carry owner, days, priority and dates.
+ * - "tracker" (Khelo India): components are merged cells down column B; rows carry the task, responsibility, status and next steps.
  * - "activity" (SGM, NSDF): groups are full-width bands; each row names its own component.
  */
 export type Layout = "tracker" | "activity";
@@ -40,6 +40,9 @@ export const USERS: Record<UserId, User> = {
   nsdf_26: { id: "nsdf_26", name: "NSDF", pmu: "nsdf" },
   Khelo_india: { id: "Khelo_india", name: "Khelo India", pmu: "khelo-india" },
 };
+
+/** The name the super admin's comments are signed with. */
+export const ADMIN_COMMENT_NAME = "JS";
 
 export function isPmuId(value: string): value is PmuId {
   return (PMU_IDS as readonly string[]).includes(value);

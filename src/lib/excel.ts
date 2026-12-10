@@ -1,16 +1,12 @@
 import type ExcelJS from "exceljs";
 import { dateInTitle, dateToISO, formatDay, parseLooseDate, weekTitle } from "./dates";
+import { buildSections, clean, hueName, matchHeader, type Column, type ImportResult, type SourceRow } from "./import-rows";
 import { fromRuns, toRuns } from "./richtext";
 import {
-  blankRow,
-  dueDateOf,
   LAYOUT_COLUMNS,
-  newId,
-  normalizePriority,
   type ColumnKey,
   type FillCell,
   type Highlight,
-  type Priority,
   type Row,
   type Section,
   type TextStyle,
@@ -23,45 +19,7 @@ async function loadExcel() {
   return (await import("exceljs")).default;
 }
 
-type Column = "sno" | "component" | "task" | "owner" | "responsibility" | "days" | "priority" | "due" | "status" | "next";
-
-// Checked in this order, so "Task Owner" is an owner, "Expected Completion (Days)" is days
-// and "Status (as on date)" is a status, not a date.
-const HEADER_TESTS: [Column, RegExp][] = [
-  ["sno", /^\s*(s\.?\s*no|sr\.?\s*no|sl\.?\s*no|#)/i],
-  ["component", /component/i],
-  ["owner", /owner|department/i],
-  ["responsibility", /responsib|officer/i],
-  ["days", /days/i],
-  ["priority", /priority/i],
-  ["status", /status|progress/i],
-  ["next", /next/i],
-  ["due", /date|deadline|due/i],
-  ["task", /task|action|activity|description/i],
-];
-
-const FILL_OF: Partial<Record<Column, FillCell>> = {
-  component: "component",
-  task: "task",
-  owner: "owner",
-  responsibility: "responsibility",
-  days: "days",
-  priority: "priority",
-  due: "due",
-  status: "status",
-  next: "nextSteps",
-};
-
-export interface ImportResult {
-  sections: Section[];
-  weekOf: string | null;
-  rowCount: number;
-  sheetName: string;
-}
-
 // ---------- Colours ----------
-
-const PRIORITY_FILL: Record<Priority, string> = { Critical: "F4CCCC", High: "FCE5CD", Medium: "FFF2CC", Low: "EFEFEF" };
 
 export const HIGHLIGHT_FILL: Record<Exclude<Highlight, "none">, string> = {
   green: "E2EFDA",
@@ -75,18 +33,6 @@ export const HIGHLIGHT_FILL: Record<Exclude<Highlight, "none">, string> = {
 
 const TEXT_COLOR: Partial<Record<TextStyle, string>> = { red: "C00000", blue: "1F4E79" };
 
-function hsl(hex: string): { h: number; s: number; l: number } {
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  if (max === min) return { h: 0, s: 0, l };
-  const d = max - min;
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  const h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return { h: h * 60, s, l };
-}
-
 function tinted(hex: string, tint: number): string {
   return [0, 2, 4]
     .map((i) => {
@@ -95,18 +41,6 @@ function tinted(hex: string, tint: number): string {
       return Math.round(v).toString(16).padStart(2, "0");
     })
     .join("");
-}
-
-function hueName(hex: string): Highlight {
-  const { h, s, l } = hsl(hex);
-  if (l > 0.965) return "none";
-  if (s < 0.15) return "grey";
-  if (h < 12 || h >= 340) return "red";
-  if (h < 42) return "orange";
-  if (h < 70) return "yellow";
-  if (h < 170) return "green";
-  if (h < 260) return "blue";
-  return "purple";
 }
 
 /** Theme colours by the index a cell uses: Excel numbers them lt1, dk1, lt2, dk2, accent1–6. */
@@ -169,32 +103,19 @@ function dateIn(value: ExcelJS.CellValue): string | null {
   return typeof value === "string" ? parseLooseDate(value) : null;
 }
 
-function numberIn(value: ExcelJS.CellValue): number | null {
-  const text = cellText(value).trim();
-  if (!/^-?\d+(\.\d+)?$/.test(text)) return null;
-  return Math.round(Number(text));
-}
-
-const clean = (text: string) =>
-  text
-    .replace(/\r\n?/g, "\n")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-
 function findHeader(sheet: ExcelJS.Worksheet): { rowNumber: number; columns: Map<Column, number> } | null {
   for (let r = 1; r <= Math.min(sheet.rowCount, 15); r++) {
-    const columns = new Map<Column, number>();
+    const texts: string[] = [];
+    const numbers: number[] = [];
     sheet.getRow(r).eachCell((cell, col) => {
-      const text = cellText(cell.value);
-      const match = HEADER_TESTS.find(([key, test]) => !columns.has(key) && test.test(text));
-      if (match) columns.set(match[0], col);
+      texts.push(cellText(cell.value));
+      numbers.push(col);
     });
-    if (columns.has("task") && (columns.has("component") || columns.has("status"))) return { rowNumber: r, columns };
+    const found = matchHeader(texts);
+    if (found) return { rowNumber: r, columns: new Map([...found].map(([key, index]) => [key, numbers[index]])) };
   }
   return null;
 }
-
 function findWeekDate(sheet: ExcelJS.Worksheet, headerRow: number, used: Set<number>): string | null {
   const year = new Date().getFullYear();
   for (let r = 1; r <= headerRow; r++) {
@@ -241,19 +162,11 @@ export async function importWorkbook(file: ArrayBuffer, layout: Layout): Promise
   const textAt = (row: ExcelJS.Row, key: Column) => {
     const cell = at(row, key);
     if (!cell || (cell.isMerged && cell.master.address !== cell.address && key !== "component")) return "";
-    return clean(cellText(cell.value, Boolean(cell.font?.bold)));
+    // The component's name comes from its merged cell as a whole, whatever its font.
+    return clean(cellText(cell.value, key !== "component" && Boolean(cell.font?.bold)));
   };
 
-  const sections: Section[] = [];
-  let current: Section | null = null;
-  let mergedKey = "";
-  let rowCount = 0;
-  const startSection = (component: string) => {
-    current = { id: newId(), component, rows: [] };
-    sections.push(current);
-    return current;
-  };
-
+  const rows: SourceRow[] = [];
   for (let r = rowNumber + 1; r <= sheet.rowCount; r++) {
     const row = sheet.getRow(r);
 
@@ -264,82 +177,24 @@ export async function importWorkbook(file: ArrayBuffer, layout: Layout): Promise
     const texts = mapped.map(([, col]) => clean(cellText(row.getCell(col).value))).filter(Boolean);
     const onlyFirst = texts.length === 1 && clean(cellText(first.value)) === texts[0] && !/^\d+$/.test(texts[0]);
     if ((spans || (onlyFirst && layout === "activity")) && texts.length > 0) {
-      startSection(clean(cellText(first.master.value)));
-      mergedKey = "";
+      rows.push({ band: clean(cellText(first.master.value)), cells: {}, componentMerge: null, textStyle: "normal" });
       continue;
     }
 
     const componentCell = at(row, "component");
-    const component = componentCell ? clean(cellText(componentCell.value)) : "";
-    const fields = {
-      task: textAt(row, "task"),
-      owner: textAt(row, "owner"),
-      responsibility: textAt(row, "responsibility"),
-      status: textAt(row, "status"),
-      nextSteps: textAt(row, "next"),
-    };
-    if (!Object.values(fields).some((value) => value && value !== "-")) continue;
-
-    if (layout === "tracker") {
-      const key = componentCell?.isMerged ? componentCell.master.address : component ? `${component}@${r}` : "";
-      const continues = (current as Section | null)?.component === component && !componentCell?.isMerged;
-      if (!current || (key && key !== mergedKey && !continues)) startSection(component || "General");
-      if (key) mergedKey = key;
-    } else if (!current) {
-      startSection("General");
-    }
-
-    const days = at(row, "days") ? numberIn(at(row, "days")!.value) : null;
-    const dueCell = at(row, "due");
-    let dueDate: string | null = null;
-    // A formula date is the sheet's own "week date + days" sum, which the app works out itself.
-    if (dueCell && !isFormula(dueCell.value)) {
-      dueDate = dateIn(dueCell.value);
-      // A written date that matches the day count adds nothing, so the date keeps following the days.
-      if (dueDate && weekOf && days !== null && dueDateOf({ days, dueDate: null }, weekOf) === dueDate) dueDate = null;
-    }
-
-    const cellFills: [FillCell, Highlight][] = [];
-    for (const [key] of mapped) {
-      const fillKey = FILL_OF[key];
-      if (!fillKey || (key === "component" && layout === "tracker")) continue;
-      cellFills.push([fillKey, fillOf(at(row, key)!, theme)]);
-    }
-    const counts = new Map<Highlight, number>();
-    for (const [, fill] of cellFills) counts.set(fill, (counts.get(fill) ?? 0) + 1);
-    const [highlight] = [...counts.entries()]
-      .filter(([fill, count]) => fill !== "none" && count * 2 > cellFills.length)
-      .sort((a, b) => b[1] - a[1])[0] ?? ["none" as Highlight];
-    const fills = Object.fromEntries(cellFills.filter(([, fill]) => fill !== "none" && fill !== highlight));
-
-    const font = at(row, "task")?.font;
+    const font = taskCell?.font;
     const fontHex = colorOf(font?.color, theme);
     const fontHue = fontHex ? hueName(fontHex) : "none";
-    const text: TextStyle = font?.bold ? (fontHue === "red" ? "red" : fontHue === "blue" ? "blue" : "bold") : "normal";
-
-    const keep = (value: string) => (value === "-" ? "" : value);
-    (current as Section | null)!.rows.push(
-      blankRow({
-        component: layout === "activity" ? keep(component) : "",
-        task: keep(fields.task),
-        owner: keep(fields.owner),
-        responsibility: keep(fields.responsibility),
-        status: keep(fields.status),
-        nextSteps: keep(fields.nextSteps),
-        days,
-        priority: normalizePriority(textAt(row, "priority")),
-        dueDate,
-        highlight,
-        fills,
-        text,
-      })
-    );
-    rowCount++;
+    const textStyle: TextStyle = font?.bold ? (fontHue === "red" ? "red" : fontHue === "blue" ? "blue" : "bold") : "normal";
+    rows.push({
+      cells: Object.fromEntries(mapped.map(([key]) => [key, { text: textAt(row, key), fill: fillOf(at(row, key)!, theme) }])),
+      componentMerge: componentCell?.isMerged ? componentCell.master.address : null,
+      textStyle,
+    });
   }
 
-  return { sections: sections.filter((s) => s.rows.length > 0), weekOf, rowCount, sheetName: sheet.name };
+  return { ...buildSections(rows, layout), weekOf };
 }
-
 // ---------- Export ----------
 
 const thin = { style: "thin" as const, color: { argb: "FF7F7F7F" } };
@@ -364,24 +219,15 @@ function estimateHeight(values: string[], widths: number[], size: number): numbe
 }
 
 export function exportFileName(week: Pick<Week, "pmu" | "weekOf">): string {
-  return `Weekly Tracker - ${PMUS[week.pmu].name} - ${formatDay(week.weekOf)}.xlsx`;
+  return `Activity Tracker - ${PMUS[week.pmu].name} - ${formatDay(week.weekOf)}.xlsx`;
 }
 
-function cellValue(key: ColumnKey, row: Row, section: Section, serial: number, r: number, weekOf: string, font: Partial<ExcelJS.Font>) {
+function cellValue(key: ColumnKey, row: Row, section: Section, serial: number, font: Partial<ExcelJS.Font>) {
   switch (key) {
     case "sno":
       return serial;
     case "section":
       return section.component;
-    case "days":
-      return row.days;
-    case "priority":
-      return row.priority;
-    case "due": {
-      const due = dueDateOf(row, weekOf);
-      if (!row.dueDate && row.days !== null) return { formula: `$K$1+F${r}-1`, result: excelDate(due!) };
-      return due ? excelDate(due) : null;
-    }
     default:
       return rich(row[key], font);
   }
@@ -394,7 +240,7 @@ export async function exportWorkbook(week: Week): Promise<Blob> {
   const columns = LAYOUT_COLUMNS[layout];
   const size = layout === "tracker" ? 9 : 10;
   const workbook = new Excel.Workbook();
-  workbook.creator = "Weekly Tracker";
+  workbook.creator = "Activity Tracker";
   const sheet = workbook.addWorksheet(`${pmu.name} ${week.weekOf}`.slice(0, 31), {
     pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 },
   });
@@ -432,7 +278,8 @@ export async function exportWorkbook(week: Week): Promise<Blob> {
     cell.border = border;
   });
   if (layout === "tracker") {
-    const weekCell = head.getCell(11);
+    // The sheet's date sits just right of the header, where the PMU's own file keeps it.
+    const weekCell = head.getCell(last + 1);
     weekCell.value = excelDate(week.weekOf);
     weekCell.numFmt = "dd-mmm-yyyy";
     weekCell.font = { name: "Arial", size: 9, bold: true };
@@ -440,7 +287,6 @@ export async function exportWorkbook(week: Week): Promise<Blob> {
   }
   sheet.views = [{ state: "frozen", ySplit: r }];
   r++;
-  const firstData = r;
 
   let serial = 1;
   for (const section of week.sections) {
@@ -458,34 +304,22 @@ export async function exportWorkbook(week: Week): Promise<Blob> {
     }
     const first = r;
     for (const row of section.rows) {
-      writeRow(sheet.getRow(r), r, serial++, section, row, week.weekOf, layout, size);
+      writeRow(sheet.getRow(r), serial++, section, row, layout, size);
       r++;
     }
     if (layout === "tracker" && r - 1 > first) sheet.mergeCells(first, 2, r - 1, 2);
-  }
-
-  const priorityCol = columns.findIndex((c) => c.key === "priority");
-  if (priorityCol >= 0 && r > firstData) {
-    const letter = String.fromCharCode(65 + priorityCol);
-    // Present at runtime, missing from the library's types.
-    const validations = (sheet as unknown as { dataValidations: { add(range: string, rule: ExcelJS.DataValidation): void } }).dataValidations;
-    validations.add(`${letter}${firstData}:${letter}${r - 1}`, {
-      type: "list",
-      allowBlank: true,
-      formulae: ['"Critical,High,Medium,Low"'],
-    });
   }
 
   const buffer = await workbook.xlsx.writeBuffer();
   return new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
 
-function writeRow(target: ExcelJS.Row, r: number, serial: number, section: Section, row: Row, weekOf: string, layout: Layout, size: number) {
+function writeRow(target: ExcelJS.Row, serial: number, section: Section, row: Row, layout: Layout, size: number) {
   const columns = LAYOUT_COLUMNS[layout];
   const color = TEXT_COLOR[row.text];
   const textCells = new Set<ColumnKey>(["task"]);
   target.height = estimateHeight(
-    columns.map(({ key }) => (key === "sno" || key === "section" || key === "due" || key === "days" ? "" : String(row[key as keyof Row] ?? ""))),
+    columns.map(({ key }) => (key === "sno" || key === "section" ? "" : String(row[key as keyof Row] ?? ""))),
     columns.map((c) => c.excel),
     size
   );
@@ -499,14 +333,12 @@ function writeRow(target: ExcelJS.Row, r: number, serial: number, section: Secti
       bold: key === "section" || styled,
       ...(styled && color ? { color: { argb: `FF${color}` } } : {}),
     };
-    cell.value = cellValue(key, row, section, serial, r, weekOf, font);
+    cell.value = cellValue(key, row, section, serial, font);
     cell.font = font;
     cell.border = border;
     cell.alignment = { horizontal: center ? "center" : "left", vertical: layout === "tracker" ? "middle" : "top", wrapText: true };
-    if (key === "due") cell.numFmt = "dd-mmm-yyyy";
     if (key === "sno" || key === "section") return;
     const fill = row.fills[key as FillCell] ?? (row.highlight !== "none" ? row.highlight : null);
     if (fill && fill !== "none") cell.fill = solid(HIGHLIGHT_FILL[fill]);
-    else if (key === "priority" && row.priority) cell.fill = solid(PRIORITY_FILL[row.priority]);
   });
 }
