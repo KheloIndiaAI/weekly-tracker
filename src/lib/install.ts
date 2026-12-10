@@ -16,12 +16,23 @@ export const isStandalone = (): boolean =>
   matchMedia("(display-mode: window-controls-overlay)").matches ||
   (navigator as Navigator & { standalone?: boolean }).standalone === true;
 
-/** Safari on iPhone and iPad can't be asked to install; people must use Share, then Add to Home Screen. */
-export const isIosSafari = (): boolean => {
+/** iPhone and iPad browsers can't be asked to install; people must use Share, then Add to Home Screen. */
+export const isIos = (): boolean => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+/** A browser built into another app (WhatsApp, Gmail, Facebook...), which can't install anything. */
+export const isInAppBrowser = (): boolean => {
   const ua = navigator.userAgent;
-  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  return ios && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
+  return /FBAN|FBAV|Instagram|Line\/|MicroMessenger|Snapchat|; wv\)/.test(ua) || (isIos() && !/Safari/.test(ua));
 };
+
+export type Platform = "ios" | "android" | "desktop";
+export const platform = (): Platform => (isIos() ? "ios" : /Android/.test(navigator.userAgent) ? "android" : "desktop");
+
+/** True once the app has been installed (or is running as the installed app). */
+export const isInstalled = (): boolean => isStandalone() || read(INSTALLED_KEY);
+
+/** Asks for the install help to open: the browser's own prompt when it gave us one, otherwise the steps. */
+export const requestInstall = () => window.dispatchEvent(new Event("wt-install-help"));
 
 const read = (key: string): boolean => {
   try {

@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { LayoutDashboard, LogOut, Monitor, Moon, ShieldCheck, Sun } from "lucide-react";
+import { Download, LayoutDashboard, LogOut, Monitor, Moon, ShieldCheck, Sun } from "lucide-react";
 import { navigate } from "@/lib/router";
 import { readTheme, saveTheme, watchTheme, type Theme } from "@/lib/theme";
 import { PMUS, pmusFor, type User } from "@/lib/users";
+import { isInstalled, requestInstall } from "@/lib/install";
 import { InstallPrompt } from "./install-prompt";
 import { ToastProvider } from "./toast";
 import { btn, Logo, Menu, MenuItem, PmuBadge } from "./ui";
@@ -113,6 +114,17 @@ export function Shell({
                     <br />
                     {user.pmu ? `${PMUS[user.pmu].name} PMU` : "All three PMUs"}
                   </p>
+                  {!isInstalled() && (
+                    <MenuItem
+                      icon={<Download />}
+                      onClick={() => {
+                        close();
+                        requestInstall();
+                      }}
+                    >
+                      Install app
+                    </MenuItem>
+                  )}
                   <MenuItem
                     icon={<LogOut />}
                     onClick={() => {
