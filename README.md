@@ -8,6 +8,7 @@ A weekly priority tracker for three PMUs — **SGM**, **NSDF** and **Khelo India
 - Formatting: whole-row colour, single-cell colour, bold words, and red/blue/bold task text — all kept on Excel import and export.
 - Each week is its own sheet. Start a new week by carrying rows over (optionally leaving out finished ones).
 - Import `.xlsx`, download `.xlsx`, or print / save as PDF (A4 landscape).
+- **Add from note**: type or paste a note, record audio, or drop an audio file, and the AI turns it into rows (new groups included). Undo takes it all back. Needs the `GROQ_API_KEY` secret; audio and text go to Groq and recordings aren't kept.
 
 ## Users
 
@@ -24,6 +25,7 @@ npm install
 # .dev.vars (not committed):
 #   APP_PASSWORD=...
 #   SESSION_SECRET=<64 random hex characters>
+#   GROQ_API_KEY=...     (only for "Add from note")
 npm run db:migrate:local
 npm run dev          # Vite on :5173, Worker + local D1 on :8787
 npm run check        # type-check and tests
@@ -38,6 +40,7 @@ Database schema changes are applied by hand (`npm run db:migrate:remote`) before
 ```sh
 npx wrangler secret put APP_PASSWORD
 npx wrangler secret put SESSION_SECRET
+npx wrangler secret put GROQ_API_KEY      # for "Add from note"
 npm run db:migrate:remote
 npm run deploy
 ```

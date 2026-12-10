@@ -102,3 +102,9 @@ export function dateInTitle(text: string, fallbackYear: number): string | null {
   const year = match[3] ? Number(match[3]) : Number(text.match(/\b(20\d{2})\b/)?.[1] ?? fallbackYear);
   return checked(year, month + 1, Number(match[1]));
 }
+
+/** "3:07" for 187 seconds. */
+export function formatSeconds(total: number): string {
+  const minutes = Math.floor(total / 60);
+  return `${minutes}:${String(Math.floor(total % 60)).padStart(2, "0")}`;
+}

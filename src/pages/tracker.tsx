@@ -15,6 +15,7 @@ import {
   PencilLine,
   Plus,
   Printer,
+  Sparkles,
   Search,
   Sheet as SheetIcon,
   Trash2,
@@ -27,7 +28,7 @@ import { useToast } from "@/components/toast";
 import { btn, card, Empty, field, label, Menu, MenuItem, PmuBadge, Segmented, Sheet } from "@/components/ui";
 import { api } from "@/lib/api";
 import { indexComments, type Comment } from "@/lib/comments";
-import { addDays, formatDay, formatSheetDate, relativeTime, todayISO, weekRange, weekTitle } from "@/lib/dates";
+import { addDays, daysBetween, formatDay, formatSheetDate, relativeTime, todayISO, weekRange, weekTitle } from "@/lib/dates";
 import { exportFileName, exportWorkbook, importWorkbook, type ImportResult } from "@/lib/excel";
 import { setQuery } from "@/lib/router";
 import {
@@ -50,6 +51,8 @@ import {
   type Week,
 } from "@/lib/sheet";
 import { canEdit, PMUS, type PmuId, type User } from "@/lib/users";
+import { AddToSheet } from "@/components/add-to-sheet";
+import type { DraftRow } from "@/lib/ai-rows";
 
 type Filter = "all" | "open" | "done" | "overdue" | "commented" | Priority;
 type ViewMode = "sheet" | "cards";
@@ -66,6 +69,7 @@ type Editing =
   | { kind: "newSection" }
   | { kind: "newWeek" }
   | { kind: "import" }
+  | { kind: "addNote" }
   | null;
 
 function matches(row: Row, query: string): boolean {
@@ -376,6 +380,61 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     flash(rowId);
   };
 
+  /** Puts rows read from a note on the sheet, making any new groups they need, and offers to take it all back. */
+  const addDrafts = (drafts: DraftRow[]): number => {
+    const current = weekRef.current;
+    if (!current || drafts.length === 0) return 0;
+    const name = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+    const groups = new Map(current.sections.map((s) => [name(s.component), s.id]));
+    const lengths = new Map(current.sections.map((s) => [s.id, s.rows.length]));
+    let sectionCount = current.sections.length;
+    const ops: Op[] = [];
+    const undo: Op[] = [];
+    const added: string[] = [];
+
+    const sectionFor = (group: string): string => {
+      const known = groups.get(name(group));
+      if (known) return known;
+      // A note with no clear group goes under the last one, or a new "Notes" group on an empty sheet.
+      if (!name(group) && current.sections.length + groups.size > 0 && sectionCount > 0) return [...groups.values()].at(-1)!;
+      const section: Section = { id: newId(), component: group.trim() || "Notes", rows: [] };
+      ops.push({ type: "addSection", index: sectionCount++, section });
+      undo.push({ type: "deleteSection", sectionId: section.id });
+      groups.set(name(section.component), section.id);
+      lengths.set(section.id, 0);
+      return section.id;
+    };
+
+    for (const draft of drafts) {
+      const sectionId = sectionFor(draft.group);
+      const days = draft.dueDate ? daysBetween(current.weekOf, draft.dueDate) + 1 : null;
+      const row = blankRow({
+        component: tracker ? "" : draft.component,
+        task: draft.task,
+        owner: tracker ? draft.owner : "",
+        responsibility: tracker ? draft.responsibility : "",
+        priority: tracker ? draft.priority : null,
+        // A date on or after the sheet's date is kept as a day count, like the Excel formula; an earlier one stays fixed.
+        days: tracker && days !== null && days >= 1 ? days : null,
+        dueDate: tracker && draft.dueDate && (days ?? 0) < 1 ? draft.dueDate : null,
+        status: draft.status,
+        nextSteps: draft.nextSteps,
+      });
+      const index = lengths.get(sectionId) ?? 0;
+      lengths.set(sectionId, index + 1);
+      ops.push({ type: "addRow", sectionId, index, row });
+      undo.unshift({ type: "deleteRow", rowId: row.id });
+      added.push(row.id);
+    }
+
+    dispatch(...ops);
+    setFilter("all");
+    setQueryText("");
+    flash(added[0]);
+    show(`Added ${added.length} ${added.length === 1 ? "row" : "rows"} to the sheet`, () => dispatch(...undo));
+    return added.length;
+  };
+
   const rowAction = (rowId: string, action: RowAction) => {
     const sections = sectionsOf();
     const found = findRow(sections, rowId);
@@ -606,6 +665,11 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
             </button>
           )}
           {week && !readOnly && (
+            <button type="button" className={`${btn.secondary} max-sm:hidden`} onClick={() => setEditing({ kind: "addNote" })}>
+              <Sparkles className="h-4 w-4" aria-hidden /> Add from note
+            </button>
+          )}
+          {week && !readOnly && (
             <button type="button" className={`${btn.primary} max-sm:hidden`} onClick={() => startNewRow()}>
               <Plus className="h-4 w-4" aria-hidden /> Add {tracker ? "task" : "activity"}
             </button>
@@ -617,6 +681,9 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
                   <>
                     <MenuItem icon={<CalendarPlus />} onClick={() => (close(), setEditing({ kind: "newWeek" }))}>
                       Start a new week
+                    </MenuItem>
+                    <MenuItem icon={<Sparkles />} disabled={!week} onClick={() => (close(), setEditing({ kind: "addNote" }))}>
+                      Add from a note or audio
                     </MenuItem>
                     <MenuItem icon={<FolderPlus />} disabled={!week} onClick={() => (close(), setEditing({ kind: "newSection" }))}>
                       Add {noun.toLowerCase()}
@@ -796,6 +863,17 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
       {week && !readOnly && (
         <button
           type="button"
+          onClick={() => setEditing({ kind: "addNote" })}
+          aria-label="Add from a note or audio"
+          className="no-print fixed bottom-[calc(9rem+env(safe-area-inset-bottom))] right-4 z-20 flex h-11 w-14 items-center justify-center rounded-2xl border border-line bg-surface text-accent-ink shadow-md active:scale-95 sm:hidden"
+        >
+          <Sparkles className="h-5 w-5" aria-hidden />
+        </button>
+      )}
+
+      {week && !readOnly && (
+        <button
+          type="button"
           onClick={() => startNewRow()}
           aria-label={`Add ${tracker ? "task" : "activity"}`}
           className="no-print fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-4 z-20 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent text-on-accent shadow-lg shadow-accent/30 active:scale-95 sm:hidden"
@@ -895,6 +973,10 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
           onDelete={() => editingSection && deleteSection(editingSection.id)}
           onClose={() => setEditing(null)}
         />
+      )}
+
+      {week && editing?.kind === "addNote" && (
+        <AddToSheet pmu={pmu} weekOf={week.weekOf} layout={layout} onAdd={addDrafts} onClose={() => setEditing(null)} />
       )}
 
       {editing?.kind === "newWeek" && (

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NOTE_MAX } from "./ai-rows";
 import { isRealDate } from "./dates";
 import { FILL_CELLS, HIGHLIGHTS, PRIORITIES, TEXT_STYLES } from "./sheet";
 
@@ -64,3 +65,6 @@ export const createCommentSchema = z.object({
 });
 
 export const patchCommentSchema = z.object({ resolved: z.boolean() });
+
+/** A note to turn into rows. */
+export const extractSchema = z.object({ text: z.string().trim().min(1, "Type or say something first.").max(NOTE_MAX, "That note is too long. Split it in two.") });

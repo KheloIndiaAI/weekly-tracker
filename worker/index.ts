@@ -11,14 +11,19 @@
 //    overwrite each other: the later save is re-applied on top of the earlier one.
 //  - Comments: one D1 row each, on a sheet row or one of its cells. Anyone who can open the PMU can comment and
 //    resolve; only the author can delete.
+//  - Add to the sheet: a PMU's own login can send typed text or audio (read by Groq, with the GROQ_API_KEY secret)
+//    and get back rows to add. Nothing is stored here: the rows are added by the browser like any other edit.
 
 import type { Comment } from "../src/lib/comments";
+import { todayISO } from "../src/lib/dates";
 import { applyOp, carryForward, newId, type FillCell, type Section, type Week } from "../src/lib/sheet";
+import { extractRows, GroqError, transcribeAudio } from "./groq";
 import { createSessionToken, readSessionToken, SESSION_DAYS } from "../src/lib/session";
-import { canAccess, canEdit, findUserId, homePath, isPmuId, PMU_IDS, USERS, type PmuId, type User, type UserId } from "../src/lib/users";
+import { canAccess, canEdit, findUserId, homePath, isPmuId, PMU_IDS, PMUS, USERS, type PmuId, type User, type UserId } from "../src/lib/users";
 import {
   createCommentSchema,
   createWeekSchema,
+  extractSchema,
   formatZodError,
   loginSchema,
   patchCommentSchema,
@@ -31,6 +36,9 @@ interface Env {
   RL_AUTH?: RateLimit;
   APP_PASSWORD?: string;
   SESSION_SECRET?: string;
+  GROQ_API_KEY?: string;
+  /** Local testing only: a stand-in for Groq. Never set in production. */
+  GROQ_BASE_URL?: string;
 }
 
 const COOKIE = "__Host-wt_session";
@@ -278,6 +286,41 @@ async function changeComment(req: Request, env: Env, user: User, pmu: PmuId, id:
   return json({ comment: toComment({ ...row, resolved_at: resolvedAt, resolved_by: resolvedBy }) });
 }
 
+const groq = (env: Env) => ({ key: env.GROQ_API_KEY, base: env.GROQ_BASE_URL });
+const AUDIO_MAX_BYTES = 24 * 1024 * 1024;
+
+async function transcribe(req: Request, env: Env): Promise<Response> {
+  const file = (await req.formData().catch(() => null))?.get("file");
+  if (!(file instanceof File) || file.size === 0) return fail("No audio was received. Try again.", 400);
+  if (file.size > AUDIO_MAX_BYTES) return fail("That audio is too large to send in one piece.", 413);
+  try {
+    return json({ transcript: await transcribeAudio(groq(env), file, file.name || "recording.webm") });
+  } catch (err) {
+    console.error("[transcribe] failed:", err);
+    return fail(err instanceof GroqError ? err.message : "Transcription didn't work. Try again in a moment.", 502);
+  }
+}
+
+async function extract(req: Request, env: Env, pmu: PmuId, weekOf: string): Promise<Response> {
+  const parsed = extractSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return fail(formatZodError(parsed.error), 400);
+  const week = await getWeek(env, pmu, weekOf);
+  if (!week) return fail("That week's sheet no longer exists.", 404);
+  try {
+    const result = await extractRows(
+      groq(env),
+      PMUS[pmu].layout,
+      parsed.data.text,
+      todayISO(),
+      week.sections.map((s) => s.component).filter(Boolean)
+    );
+    return json(result);
+  } catch (err) {
+    console.error("[extract] failed:", err);
+    return fail(err instanceof GroqError ? err.message : "Reading the note didn't work. Try again in a moment.", 502);
+  }
+}
+
 const READ_ONLY = "The super admin can view and comment on PMU sheets, but only the PMU's own login can edit them.";
 
 async function api(req: Request, env: Env, url: URL): Promise<Response> {
@@ -305,6 +348,15 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     if (!canAccess(user, pmu)) return fail("This login can't open that PMU.", 403);
     if (method === "PATCH" || method === "DELETE") return changeComment(req, env, user, pmu, id);
     return fail("Method not allowed", 405);
+  }
+
+  const aiMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/(?:(transcribe)|weeks\/(\d{4}-\d{2}-\d{2})\/extract)$/);
+  if (aiMatch) {
+    const [, aiPmu, isTranscribe, aiWeek] = aiMatch;
+    if (!isPmuId(aiPmu)) return fail("No such PMU", 404);
+    if (method !== "POST") return fail("Method not allowed", 405);
+    if (!canEdit(user, aiPmu)) return fail(READ_ONLY, 403);
+    return isTranscribe ? transcribe(req, env) : extract(req, env, aiPmu, aiWeek);
   }
 
   const match = path.match(/^\/api\/pmus\/([a-z-]+)\/weeks(?:\/(\d{4}-\d{2}-\d{2})(\/comments)?)?$/);
