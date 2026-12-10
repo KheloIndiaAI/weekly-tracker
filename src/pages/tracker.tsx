@@ -194,6 +194,12 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
         setWeeks(list);
         const asked = new URLSearchParams(window.location.search).get("week");
         await loadWeek(asked && list.includes(asked) ? asked : (list[0] ?? null));
+        // Arriving from the admin's lists: show which row was meant.
+        const wanted = new URLSearchParams(window.location.search).get("row");
+        if (wanted && live) {
+          setQuery("row", null);
+          setTimeout(() => flash(wanted), 400);
+        }
       } catch (err) {
         fail(err);
         setWeeks([]);

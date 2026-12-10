@@ -19,12 +19,15 @@ import { todayISO } from "../src/lib/dates";
 import { applyOp, carryForward, newId, type FillCell, type Section, type Week } from "../src/lib/sheet";
 import { EXISTING_ROWS_MAX } from "../src/lib/ai-rows";
 import { extractRows, GroqError, transcribeAudio } from "./groq";
+import type { Cadence, Followup, FollowupLogEntry } from "../src/lib/tracking";
 import { createSessionToken, readSessionToken, SESSION_DAYS } from "../src/lib/session";
 import { canAccess, canEdit, findUserId, homePath, isPmuId, PMU_IDS, PMUS, USERS, type PmuId, type User, type UserId } from "../src/lib/users";
 import {
   createCommentSchema,
   createWeekSchema,
   extractSchema,
+  followupDoneSchema,
+  followupSchema,
   formatZodError,
   loginSchema,
   patchCommentSchema,
@@ -183,6 +186,37 @@ async function login(req: Request, env: Env): Promise<Response> {
 
 const logout = () => json({ ok: true }, 200, { "Set-Cookie": `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0` });
 
+interface FollowupRow {
+  pmu: string;
+  row_id: string;
+  cadence: string | null;
+  next_on: string | null;
+  note: string;
+  last_at: string | null;
+  last_by: string | null;
+}
+
+const toFollowup = (row: FollowupRow): Followup => ({
+  pmu: row.pmu as PmuId,
+  rowId: row.row_id,
+  cadence: row.cadence as Cadence | null,
+  nextOn: row.next_on,
+  note: row.note,
+  lastAt: row.last_at,
+  lastBy: row.last_by,
+});
+
+async function listFollowups(env: Env): Promise<Followup[]> {
+  try {
+    const { results } = await env.DB.prepare("SELECT * FROM followups").all<FollowupRow>();
+    return results.map(toFollowup);
+  } catch (err) {
+    // Until the follow-ups table exists (the database update hasn't been applied), the dashboard still opens.
+    console.error("[followups] could not read:", err);
+    return [];
+  }
+}
+
 async function overview(env: Env, user: User): Promise<Response> {
   if (user.pmu) return fail("Only the super admin can see the overview.", 403);
   const entries = await Promise.all(
@@ -196,7 +230,7 @@ async function overview(env: Env, user: User): Promise<Response> {
       };
     })
   );
-  return json({ entries });
+  return json({ entries, followups: await listFollowups(env) });
 }
 
 async function createWeek(req: Request, env: Env, user: User, pmu: PmuId): Promise<Response> {
@@ -231,8 +265,12 @@ async function patchWeek(req: Request, env: Env, user: User, pmu: PmuId, weekOf:
   for (let attempt = 0; attempt < 6; attempt++) {
     const week = await getWeek(env, pmu, weekOf);
     if (!week) return fail("That week's sheet no longer exists.", 404);
-    const sections = parsed.data.ops.reduce(applyOp, week.sections);
     const now = new Date().toISOString();
+    // Rows the PMU added or changed are stamped with the time, so the admin can see what moved and what has gone quiet.
+    const touched = new Set(parsed.data.ops.flatMap((op) => (op.type === "addRow" ? [op.row.id] : op.type === "updateRow" ? [op.rowId] : [])));
+    const sections = parsed.data.ops
+      .reduce(applyOp, week.sections)
+      .map((section) => ({ ...section, rows: section.rows.map((row) => (touched.has(row.id) ? { ...row, updatedAt: now } : row)) }));
     const result = await env.DB.prepare(
       "UPDATE weeks SET data = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE pmu = ? AND week_of = ? AND version = ?"
     )
@@ -328,6 +366,66 @@ async function extract(req: Request, env: Env, pmu: PmuId, weekOf: string): Prom
   }
 }
 
+/** Whether the row is on the PMU's latest sheet, so follow-ups are only kept for real items. */
+async function rowExists(env: Env, pmu: PmuId, rowId: string): Promise<boolean> {
+  const weeks = await listWeeks(env, pmu);
+  for (const weekOf of weeks.slice(0, 3)) {
+    const week = await getWeek(env, pmu, weekOf);
+    if (week?.sections.some((s) => s.rows.some((r) => r.id === rowId))) return true;
+  }
+  return false;
+}
+
+/** The super admin's follow-up settings and log for one item. */
+async function followupRoute(req: Request, env: Env, pmu: PmuId, rowId: string, action: string | undefined, user: User): Promise<Response> {
+  const now = new Date().toISOString();
+  const current = await env.DB.prepare("SELECT * FROM followups WHERE pmu = ? AND row_id = ?").bind(pmu, rowId).first<FollowupRow>();
+
+  if (req.method === "GET" && action === "log") {
+    const { results } = await env.DB.prepare("SELECT id, at, by_name, note FROM followup_log WHERE pmu = ? AND row_id = ? ORDER BY at DESC LIMIT 30")
+      .bind(pmu, rowId)
+      .all<{ id: string; at: string; by_name: string; note: string }>();
+    const log: FollowupLogEntry[] = results.map((r) => ({ id: r.id, at: r.at, by: r.by_name, note: r.note }));
+    return json({ log });
+  }
+  if (req.method !== "PUT" && req.method !== "POST") return fail("Method not allowed", 405);
+  if (!(await rowExists(env, pmu, rowId))) return fail("That item is no longer on the sheet.", 404);
+
+  if (req.method === "PUT" && !action) {
+    const parsed = followupSchema.safeParse(await body(req));
+    if (!parsed.success) return fail(formatZodError(parsed.error), 400);
+    const next = {
+      cadence: parsed.data.cadence === undefined ? (current?.cadence ?? null) : parsed.data.cadence,
+      next_on: parsed.data.nextOn === undefined ? (current?.next_on ?? null) : parsed.data.nextOn,
+      note: parsed.data.note ?? current?.note ?? "",
+    };
+    await env.DB.prepare(
+      `INSERT INTO followups (pmu, row_id, cadence, next_on, note, last_at, last_by, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+       ON CONFLICT (pmu, row_id) DO UPDATE SET cadence = ?3, next_on = ?4, note = ?5, updated_at = ?8`
+    )
+      .bind(pmu, rowId, next.cadence, next.next_on, next.note, current?.last_at ?? null, current?.last_by ?? null, now)
+      .run();
+    const saved = await env.DB.prepare("SELECT * FROM followups WHERE pmu = ? AND row_id = ?").bind(pmu, rowId).first<FollowupRow>();
+    return json({ followup: toFollowup(saved!) });
+  }
+
+  if (req.method === "POST" && action === "done") {
+    const parsed = followupDoneSchema.safeParse(await body(req));
+    if (!parsed.success) return fail(formatZodError(parsed.error), 400);
+    const nextOn = parsed.data.nextOn === undefined ? (current?.next_on ?? null) : parsed.data.nextOn;
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO followups (pmu, row_id, cadence, next_on, note, last_at, last_by, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6)
+         ON CONFLICT (pmu, row_id) DO UPDATE SET next_on = ?4, note = ?5, last_at = ?6, last_by = ?7, updated_at = ?6`
+      ).bind(pmu, rowId, current?.cadence ?? null, nextOn, parsed.data.note || current?.note || "", now, user.name),
+      env.DB.prepare("INSERT INTO followup_log (id, pmu, row_id, at, by_name, note) VALUES (?, ?, ?, ?, ?, ?)").bind(newId(), pmu, rowId, now, user.name, parsed.data.note),
+    ]);
+    const saved = await env.DB.prepare("SELECT * FROM followups WHERE pmu = ? AND row_id = ?").bind(pmu, rowId).first<FollowupRow>();
+    return json({ followup: toFollowup(saved!) });
+  }
+  return fail("Not found", 404);
+}
+
 const READ_ONLY = "The super admin can view and comment on PMU sheets, but only the PMU's own login can edit them.";
 
 async function api(req: Request, env: Env, url: URL): Promise<Response> {
@@ -347,6 +445,14 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
 
   if (path === "/api/me" && method === "GET") return json({ user, home: homePath(user) });
   if (path === "/api/overview" && method === "GET") return overview(env, user);
+
+  const followMatch = path.match(/^\/api\/admin\/followups\/([a-z-]+)\/([A-Za-z0-9_-]{1,64})(?:\/(log|done))?$/);
+  if (followMatch) {
+    const [, pmu, rowId, action] = followMatch;
+    if (user.pmu) return fail("Only the super admin can track follow-ups.", 403);
+    if (!isPmuId(pmu)) return fail("No such PMU", 404);
+    return followupRoute(req, env, pmu, rowId, action, user);
+  }
 
   const commentMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/comments\/([A-Za-z0-9_-]{1,64})$/);
   if (commentMatch) {

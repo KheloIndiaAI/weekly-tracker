@@ -54,6 +54,8 @@ export interface Row {
   /** Colours for single cells, drawn over the row colour. */
   fills: Partial<Record<FillCell, Highlight>>;
   text: TextStyle;
+  /** When the PMU last saved a change to this row. Set by the server, never by the browser. */
+  updatedAt?: string;
 }
 
 /** A component: the merged cell in column B and the rows beside it. */

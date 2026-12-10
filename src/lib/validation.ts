@@ -68,3 +68,18 @@ export const patchCommentSchema = z.object({ resolved: z.boolean() });
 
 /** A note to turn into rows. */
 export const extractSchema = z.object({ text: z.string().trim().min(1, "Type or say something first.").max(NOTE_MAX, "That note is too long. Split it in two.") });
+
+const cadence = z.enum(["daily", "weekly", "off"]);
+
+/** The admin's follow-up settings for an item. A field left out is left as it was. */
+export const followupSchema = z.object({
+  cadence: cadence.nullable().optional(),
+  nextOn: isoDate.nullable().optional(),
+  note: z.string().trim().max(1000, "Keep the note under 1,000 characters.").optional(),
+});
+
+/** Logs that a follow-up was done, and says when the next one is. */
+export const followupDoneSchema = z.object({
+  note: z.string().trim().max(1000, "Keep the note under 1,000 characters.").default(""),
+  nextOn: isoDate.nullable().optional(),
+});

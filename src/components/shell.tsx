@@ -82,7 +82,7 @@ export function Shell({
                 <Link
                   key={link.href}
                   href={link.href}
-                  aria-current={pathname === link.href ? "page" : undefined}
+                  aria-current={pathname === link.href || (link.href === "/overview" && pathname.startsWith("/overview/")) ? "page" : undefined}
                   className="flex min-h-9 items-center gap-2 rounded-lg px-3 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-ink aria-[current=page]:bg-accent-soft aria-[current=page]:text-accent-ink"
                 >
                   {link.badge}
@@ -159,7 +159,7 @@ export function Shell({
             <Link
               key={link.href}
               href={link.href}
-              aria-current={pathname === link.href ? "page" : undefined}
+              aria-current={pathname === link.href || (link.href === "/overview" && pathname.startsWith("/overview/")) ? "page" : undefined}
               className="group flex min-h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium text-muted aria-[current=page]:text-accent-ink"
             >
               <span className="rounded-full px-3 py-0.5 transition-colors group-aria-[current=page]:bg-accent-soft">

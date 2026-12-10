@@ -4,7 +4,7 @@ import { api } from "./lib/api";
 import { navigate, usePath } from "./lib/router";
 import { canAccess, homePath, isPmuId, PMUS, type User } from "./lib/users";
 import { LoginPage } from "./pages/login";
-import { OverviewPage } from "./pages/overview";
+import { AdminArea } from "./pages/admin";
 import { TrackerPage } from "./pages/tracker";
 
 type Session = { status: "loading" } | { status: "out" } | { status: "in"; user: User };
@@ -75,7 +75,7 @@ export function App() {
 
   return (
     <Shell user={session.user} path={path} onSignOut={signOut}>
-      {segment === "overview" ? <OverviewPage /> : isPmuId(segment) ? <TrackerPage key={segment} pmu={segment} user={session.user} /> : null}
+      {segment === "overview" ? <AdminArea path={path} /> : isPmuId(segment) ? <TrackerPage key={segment} pmu={segment} user={session.user} /> : null}
     </Shell>
   );
 }
