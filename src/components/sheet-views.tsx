@@ -175,7 +175,7 @@ export function SheetTable(props: ViewProps) {
 
   return (
     <div ref={ref} className={`sheet-scroll ${fits ? "fit" : "scroll"} rounded-xl border border-line bg-surface shadow-sm`}>
-      <table className={`sheet-table ${layout} w-full table-fixed`} style={{ minWidth }}>
+      <table className={`sheet-table ${layout} w-full table-fixed`} style={{ minWidth: fits ? minWidth : Math.round(total * 0.9) }}>
         <colgroup>
           {columns.map((c) => (
             <col key={c.key} style={{ width: `${((c.width / total) * 100).toFixed(2)}%` }} />

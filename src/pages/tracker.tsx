@@ -749,7 +749,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
                 id="sheet-search"
                 type="search"
                 className={`${field} pl-9 pr-9`}
-                placeholder={`Search ${tracker ? "tasks, officers, status" : "activities, status, next steps"}…`}
+                placeholder={narrow ? "Search…" : `Search ${tracker ? "tasks, officers, status" : "activities, status, next steps"}…`}
                 value={query}
                 onChange={(event) => setQueryText(event.target.value)}
               />
@@ -788,8 +788,8 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
                 localStorage.setItem(VIEW_KEY, value);
               }}
               options={[
-                { value: "sheet", label: <><SheetIcon className="h-4 w-4" aria-hidden /> Sheet</>, title: "Spreadsheet view" },
-                { value: "cards", label: <><LayoutGrid className="h-4 w-4" aria-hidden /> Cards</>, title: "Card view, best on phones" },
+                { value: "sheet", label: <><SheetIcon className="h-4 w-4" aria-hidden /> <span className="max-sm:sr-only">Sheet</span></>, title: "Spreadsheet view" },
+                { value: "cards", label: <><LayoutGrid className="h-4 w-4" aria-hidden /> <span className="max-sm:sr-only">Cards</span></>, title: "Card view, best on phones" },
               ]}
             />
           </div>
@@ -833,7 +833,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
                   flashId={flashId}
                   readOnly={readOnly}
                   notes={notes}
-                  onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell, edit: true })}
+                  onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell })}
                   onEditCell={(rowId, patch) => dispatch({ type: "updateRow", rowId, patch })}
                   onOpenSection={(sectionId) => setEditing({ kind: "section", sectionId })}
                   onAddRow={(sectionId) => startNewRow(sectionId)}

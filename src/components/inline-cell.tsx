@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Bold, Maximize2, MessageSquarePlus } from "lucide-react";
-import { addDays, daysBetween } from "@/lib/dates";
+import { addDays, daysBetween, formatDay } from "@/lib/dates";
 import { dueDateOf, PRIORITIES, type FillCell, type Row, type RowFields } from "@/lib/sheet";
 import { toggleBold } from "./editors";
 
@@ -37,7 +37,7 @@ export function InlineCell({
 
   if (cell === "priority") {
     return (
-      <div className="flex flex-col gap-1" role="radiogroup" aria-label="Priority" onKeyDown={(e) => e.key === "Escape" && finish(null)}>
+      <div className="-mx-1 flex flex-col gap-1" role="radiogroup" aria-label="Priority" onKeyDown={(e) => e.key === "Escape" && finish(null)}>
         {PRIORITIES.map((p, i) => (
           <button
             key={p}
@@ -45,13 +45,13 @@ export function InlineCell({
             role="radio"
             autoFocus={row.priority ? row.priority === p : i === 0}
             aria-checked={row.priority === p}
-            className={`rounded-md px-1 py-1 text-xs font-semibold pr-${p} ${row.priority === p ? "ring-2 ring-current" : "opacity-80 hover:opacity-100"}`}
+            className={`whitespace-nowrap rounded-md px-0.5 py-1 text-[11px] font-semibold pr-${p} ${row.priority === p ? "ring-2 ring-current" : "opacity-80 hover:opacity-100"}`}
             onClick={() => finish(row.priority === p ? null : { priority: p })}
           >
             {p}
           </button>
         ))}
-        <button type="button" className="rounded-md py-1 text-xs text-muted hover:bg-raised" onClick={() => finish(row.priority ? { priority: null } : null)}>
+        <button type="button" className="rounded-md py-1 text-[11px] text-muted hover:bg-raised" onClick={() => finish(row.priority ? { priority: null } : null)}>
           None
         </button>
       </div>
@@ -208,7 +208,7 @@ function NumberOrDate({
         className="w-full min-w-0 rounded-md bg-surface px-1 py-1 text-center text-sm outline-none ring-2 ring-accent"
       />
       {cell === "days" && value !== "" && Number.isFinite(Number(value)) && (
-        <span className="mt-1 block text-[11px] text-muted">→ {addDays(weekOf, Math.trunc(Number(value)) - 1).split("-").reverse().join("-")}</span>
+        <span className="mt-1 block text-[11px] text-muted">→ {formatDay(addDays(weekOf, Math.trunc(Number(value)) - 1), true)}</span>
       )}
     </div>
   );

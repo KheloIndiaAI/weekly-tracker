@@ -266,8 +266,8 @@ export function RowViewer({
     <Sheet
       title={`${tracker ? "Task" : "Activity"}${serial ? ` ${serial}` : ""}`}
       subtitle={
-        <span className="flex items-center gap-2">
-          <span className="truncate">{sectionName}</span>
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0">{sectionName}</span>
           {open > 0 && (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warn-soft px-2 py-0.5 text-xs font-semibold text-warn">
               <MessageSquare className="h-3 w-3" aria-hidden /> {open} open
@@ -301,7 +301,7 @@ export function RowViewer({
               return (
                 <section key={key} data-cell={key} className="min-w-0 scroll-mt-4">
                   <div className="mb-1 flex min-h-7 items-center gap-1">
-                    <h3 className={`${label} mb-0 flex-1 truncate`} title={header}>
+                    <h3 className={`${label} mb-0 min-w-0 flex-1 break-words leading-snug`}>
                       {header}
                     </h3>
                     <button
