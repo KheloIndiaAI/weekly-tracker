@@ -463,16 +463,29 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     return fail("Method not allowed", 405);
   }
 
-  // A PMU may see when the admin follows its items up, but not what the admin wrote: dates and cadence only.
-  const datesMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/followup-dates$/);
+  // A PMU sees how the admin follows up its own items: the dates, how often, and the notes. Not who wrote them.
+  const datesMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/followups$/);
   if (datesMatch) {
     const [, datesPmu] = datesMatch;
     if (!isPmuId(datesPmu)) return fail("No such PMU", 404);
     if (!canAccess(user, datesPmu)) return fail("This login can't open that PMU.", 403);
     if (method !== "GET") return fail("Method not allowed", 405);
+    // Earlier follow-ups that came with a note, newest first, a few per item.
+    const history = new Map<string, { at: string; note: string }[]>();
+    try {
+      const { results } = await env.DB.prepare("SELECT row_id, at, note FROM followup_log WHERE pmu = ? AND note != '' ORDER BY at DESC LIMIT 500")
+        .bind(datesPmu)
+        .all<{ row_id: string; at: string; note: string }>();
+      for (const r of results) {
+        const list = history.get(r.row_id) ?? [];
+        if (list.length < 5) history.set(r.row_id, [...list, { at: r.at, note: r.note }]);
+      }
+    } catch (err) {
+      console.error("[followups] could not read the log:", err);
+    }
     const dates = (await listFollowups(env))
       .filter((f) => f.pmu === datesPmu)
-      .map(({ rowId, cadence, nextOn, lastAt }) => ({ rowId, cadence, nextOn, lastAt }));
+      .map(({ rowId, cadence, nextOn, lastAt, note }) => ({ rowId, cadence, nextOn, lastAt, note, history: history.get(rowId) ?? [] }));
     return json({ dates });
   }
 

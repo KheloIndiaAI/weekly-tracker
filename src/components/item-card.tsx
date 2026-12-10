@@ -65,6 +65,38 @@ export function FollowupLabel({ item, today, forPmu = false }: { item: TrackedIt
   );
 }
 
+/**
+ * The admin's note on an item. The PMU also gets the earlier follow-ups that carried a note, so it can see
+ * what was asked and when. Admins see the full history in the follow-up panel instead.
+ */
+export function FollowupNote({ item, forPmu = false, compact = false }: { item: TrackedItem; forPmu?: boolean; compact?: boolean }) {
+  const note = item.follow?.note?.trim();
+  const earlier = forPmu ? (item.follow?.history ?? []).filter((h) => h.note.trim() !== note) : [];
+  if (!note && earlier.length === 0) return null;
+  return (
+    <div className={compact ? "mt-1.5 text-xs" : "mt-1 text-xs"}>
+      {note && (
+        <p className="whitespace-pre-line rounded-lg bg-accent-soft px-2.5 py-1.5 text-accent-ink">
+          <span className="font-semibold">{forPmu ? "Admin's note: " : "Note: "}</span>
+          {note}
+        </p>
+      )}
+      {earlier.length > 0 && (
+        <details className="mt-1 text-muted">
+          <summary className="cursor-pointer select-none py-1 font-medium">Earlier follow-ups ({earlier.length})</summary>
+          <ul className="space-y-1 pb-1">
+            {earlier.map((h) => (
+              <li key={h.at} className="rounded-lg border border-line px-2.5 py-1.5">
+                <span className="font-semibold text-ink">{formatDay(h.at.slice(0, 10), true)}</span> · {h.note}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 /** The path that opens the item in its PMU's own sheet. */
 export const openInSheet = (item: TrackedItem) => `/${item.pmu}?week=${item.weekOf}&row=${item.rowId}`;
 
@@ -127,7 +159,7 @@ export function ItemCard({
         <br />
         <FollowupLabel item={item} today={today} forPmu={forPmu} />
       </p>
-      {!forPmu && item.follow?.note && <p className="mt-1 rounded-lg bg-accent-soft px-2.5 py-1.5 text-xs text-accent-ink">Note: {item.follow.note}</p>}
+      <FollowupNote item={item} forPmu={forPmu} />
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {onFollowedUp && (

@@ -67,10 +67,10 @@ export function usePmuTracking(pmu: PmuId, active: boolean) {
       const { weeks } = await api<{ weeks: string[] }>(`/api/pmus/${pmu}/weeks`);
       const [latest, { dates }] = await Promise.all([
         weeks[0] ? api<{ week: Week }>(`/api/pmus/${pmu}/weeks/${weeks[0]}`).then((r) => r.week) : Promise.resolve(null),
-        // Only the admin's dates and cadence: the notes and history are the admin's own.
-        api<{ dates: Pick<Followup, "rowId" | "cadence" | "nextOn" | "lastAt">[] }>(`/api/pmus/${pmu}/followup-dates`),
+        // How the admin follows this PMU's items up: dates, how often, and the notes (not who wrote them).
+        api<{ dates: Pick<Followup, "rowId" | "cadence" | "nextOn" | "lastAt" | "note" | "history">[] }>(`/api/pmus/${pmu}/followups`),
       ]);
-      setFollows(dates.map((d) => ({ ...d, pmu, note: "", lastBy: null })));
+      setFollows(dates.map((d) => ({ ...d, pmu, lastBy: null })));
       setEntry({ pmu, weekCount: weeks.length, latest, openComments: 0 });
       setFailed(null);
     } catch (err) {

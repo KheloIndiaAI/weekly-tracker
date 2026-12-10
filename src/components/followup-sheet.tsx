@@ -179,6 +179,7 @@ export function FollowupSheet({
             placeholder={item.follow?.note ? `Last note: ${item.follow.note}` : "e.g. Asked SAI to send the DPR by Friday"}
             onChange={(event) => setNote(event.target.value)}
           />
+          <p className="mt-1.5 text-xs text-muted">{PMUS[item.pmu].name} can read the notes you write here, including earlier ones, and the follow-up dates, on their &quot;How admin sees it&quot; tab. Write only what you are happy for them to see.</p>
         </div>
 
         <div>

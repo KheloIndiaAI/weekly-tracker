@@ -15,6 +15,8 @@ export interface Followup {
   note: string;
   lastAt: string | null;
   lastBy: string | null;
+  /** Earlier follow-ups that came with a note, newest first. Only sent to the PMU the item belongs to. */
+  history?: { at: string; note: string }[];
 }
 
 export interface FollowupLogEntry {
