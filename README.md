@@ -43,6 +43,19 @@ npm run check        # type-check and tests
 
 Every push to `main` deploys automatically through GitHub Actions (`.github/workflows/deploy.yml`): tests, build, database migrations, `wrangler deploy`. It uses two repository secrets: `CLOUDFLARE_API_TOKEN` (a token that can deploy this Worker and edit its D1 database) and `CLOUDFLARE_ACCOUNT_ID`.
 
+### Working together
+
+- **Nobody needs the Cloudflare token to contribute.** Pushing to `main` is enough; GitHub deploys it. That also means a push to `main` changes the live site and the live database.
+- Run `git pull --rebase` before you start and again before you push.
+- For a database change, add a new file in `migrations/` with the next number. Never edit or rename one that has been applied. Pull first, so two people don't pick the same number.
+- Don't delete or overwrite stored data in a migration or in code without agreeing it first. D1 Time Travel can restore the database to an earlier time, but only for a limited number of days.
+- To deploy again without a new commit, use **Actions → Deploy → Run workflow**. Don't re-run an old failed run after newer commits: it publishes the older code.
+- The repository is public. Never commit passwords, tokens, database exports or PMU data.
+
+### If the deploy fails with error 7403
+
+`CLOUDFLARE_API_TOKEN` can't reach the database. Create a token from the **Edit Cloudflare Workers** template, add **D1: Edit**, limit it to the account that hosts the tracker, and save it with `gh secret set CLOUDFLARE_API_TOKEN` (the repository owner does this). If the token has an end date, the deploy will fail again when it passes.
+
 The workflow applies new files in `migrations/` to the live database before deploying. Migrations change the live database only; nothing from a local database is ever copied to it. First-time setup:
 
 ```sh
