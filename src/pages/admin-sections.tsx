@@ -81,6 +81,7 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
             <li>Overdue and due-within-3-days items are chased daily, and critical items too. Everything else is followed up weekly.</li>
             <li>Open items with no due date show as &quot;No timeline&quot;. Add a due date or days to give them one.</li>
             <li>An open item with no update for {STALE_DAYS} days or more is flagged. Saving a change to it clears the flag.</li>
+            <li>Each item shows when the admin last followed it up and when they will next. Their notes stay with them.</li>
             <li>A row marked done (green or status Done) leaves the follow-up lists.</li>
           </ul>
         </aside>
@@ -193,7 +194,7 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
                       <th className="w-[116px] px-3 py-2.5">Timeline</th>
                       <th className={`${tracker ? "w-[18%]" : "w-[24%]"} px-3 py-2.5`}>Status</th>
                       <th className={`${tracker ? "w-[15%]" : "w-[20%]"} px-3 py-2.5`}>Next steps</th>
-                      <th className="w-[17%] px-3 py-2.5">{forPmu ? "Last update" : "Updates and follow-up"}</th>
+                      <th className="w-[17%] px-3 py-2.5">Updates and follow-up</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -224,12 +225,8 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
                         </td>
                         <td className="px-3 py-3 text-xs leading-5">
                           <UpdatedLabel item={item} today={today} />
-                          {!forPmu && (
-                            <>
-                              <br />
-                              <FollowupLabel item={item} today={today} />
-                            </>
-                          )}
+                          <br />
+                          <FollowupLabel item={item} today={today} forPmu={forPmu} />
                           {!forPmu && item.follow?.note && <p className="mt-1 line-clamp-2 text-accent-ink">{item.follow.note}</p>}
                         </td>
                       </tr>

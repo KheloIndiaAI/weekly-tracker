@@ -41,11 +41,21 @@ export function UpdatedLabel({ item, today }: { item: TrackedItem; today: string
   );
 }
 
-export function FollowupLabel({ item, today }: { item: TrackedItem; today: string }) {
+/** The follow-up line. `forPmu` words it for the PMU: when the admin last followed up and when they will next. */
+export function FollowupLabel({ item, today, forPmu = false }: { item: TrackedItem; today: string; forPmu?: boolean }) {
   const cadence = cadenceOf(item);
-  if (cadence === "off") return <span className="text-muted">{item.done ? "Done" : "Follow-up paused"}</span>;
+  if (cadence === "off") return <span className="text-muted">{item.done ? "Done" : forPmu ? "Admin follow-up paused" : "Follow-up paused"}</span>;
   const next = nextFollowup(item, today);
   const last = item.follow?.lastAt;
+  if (forPmu) {
+    return (
+      <span className="text-muted">
+        Admin follow-up ({cadence})
+        {next ? (next < today ? " · was due " + formatDay(next, true) : next === today ? " · due today" : ` · next ${formatDay(next, true)}`) : ""}
+        {last ? ` · last ${formatDay(last.slice(0, 10), true)}` : " · not followed up yet"}
+      </span>
+    );
+  }
   return (
     <span className="text-muted">
       {cadence === "daily" ? "Daily" : "Weekly"} follow-up
@@ -114,12 +124,8 @@ export function ItemCard({
 
       <p className="mt-2.5 text-xs leading-5">
         <UpdatedLabel item={item} today={today} />
-        {!forPmu && (
-          <>
-            <br />
-            <FollowupLabel item={item} today={today} />
-          </>
-        )}
+        <br />
+        <FollowupLabel item={item} today={today} forPmu={forPmu} />
       </p>
       {!forPmu && item.follow?.note && <p className="mt-1 rounded-lg bg-accent-soft px-2.5 py-1.5 text-xs text-accent-ink">Note: {item.follow.note}</p>}
 

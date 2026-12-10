@@ -59,12 +59,18 @@ export type AdminData = ReturnType<typeof useAdminData>;
  */
 export function usePmuTracking(pmu: PmuId, active: boolean) {
   const [entry, setEntry] = useState<Entry | null>(null);
+  const [follows, setFollows] = useState<Followup[]>([]);
   const [failed, setFailed] = useState<Error | null>(null);
 
   const refresh = useCallback(async () => {
     try {
       const { weeks } = await api<{ weeks: string[] }>(`/api/pmus/${pmu}/weeks`);
-      const latest = weeks[0] ? (await api<{ week: Week }>(`/api/pmus/${pmu}/weeks/${weeks[0]}`)).week : null;
+      const [latest, { dates }] = await Promise.all([
+        weeks[0] ? api<{ week: Week }>(`/api/pmus/${pmu}/weeks/${weeks[0]}`).then((r) => r.week) : Promise.resolve(null),
+        // Only the admin's dates and cadence: the notes and history are the admin's own.
+        api<{ dates: Pick<Followup, "rowId" | "cadence" | "nextOn" | "lastAt">[] }>(`/api/pmus/${pmu}/followup-dates`),
+      ]);
+      setFollows(dates.map((d) => ({ ...d, pmu, note: "", lastBy: null })));
       setEntry({ pmu, weekCount: weeks.length, latest, openComments: 0 });
       setFailed(null);
     } catch (err) {
@@ -85,6 +91,6 @@ export function usePmuTracking(pmu: PmuId, active: boolean) {
   }, [active, refresh]);
 
   const today = todayISO();
-  const items = useMemo<TrackedItem[]>(() => (entry ? trackedItems([entry], [], today) : []), [entry, today]);
+  const items = useMemo<TrackedItem[]>(() => (entry ? trackedItems([entry], follows, today) : []), [entry, follows, today]);
   return { items, today, loaded: entry !== null, failed };
 }

@@ -463,6 +463,19 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     return fail("Method not allowed", 405);
   }
 
+  // A PMU may see when the admin follows its items up, but not what the admin wrote: dates and cadence only.
+  const datesMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/followup-dates$/);
+  if (datesMatch) {
+    const [, datesPmu] = datesMatch;
+    if (!isPmuId(datesPmu)) return fail("No such PMU", 404);
+    if (!canAccess(user, datesPmu)) return fail("This login can't open that PMU.", 403);
+    if (method !== "GET") return fail("Method not allowed", 405);
+    const dates = (await listFollowups(env))
+      .filter((f) => f.pmu === datesPmu)
+      .map(({ rowId, cadence, nextOn, lastAt }) => ({ rowId, cadence, nextOn, lastAt }));
+    return json({ dates });
+  }
+
   const aiMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/(?:(transcribe)|weeks\/(\d{4}-\d{2}-\d{2})\/extract)$/);
   if (aiMatch) {
     const [, aiPmu, isTranscribe, aiWeek] = aiMatch;
