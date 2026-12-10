@@ -52,7 +52,7 @@ import {
 } from "@/lib/sheet";
 import { canEdit, PMUS, type PmuId, type User } from "@/lib/users";
 import { AddToSheet } from "@/components/add-to-sheet";
-import type { DraftRow } from "@/lib/ai-rows";
+import type { DraftRow, RowUpdate } from "@/lib/ai-rows";
 
 type Filter = "all" | "open" | "done" | "overdue" | "commented" | Priority;
 type ViewMode = "sheet" | "cards";
@@ -380,10 +380,13 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     flash(rowId);
   };
 
-  /** Puts rows read from a note on the sheet, making any new groups they need, and offers to take it all back. */
-  const addDrafts = (drafts: DraftRow[]): number => {
+  /**
+   * Puts what a note says on the sheet: new rows (with any new groups they need) and changes to rows already
+   * there. Offers to take it all back. Returns how many changes it made.
+   */
+  const applyNote = ({ rows: drafts, updates }: { rows: DraftRow[]; updates: RowUpdate[] }): number => {
     const current = weekRef.current;
-    if (!current || drafts.length === 0) return 0;
+    if (!current) return 0;
     const name = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
     const groups = new Map(current.sections.map((s) => [name(s.component), s.id]));
     const lengths = new Map(current.sections.map((s) => [s.id, s.rows.length]));
@@ -427,12 +430,53 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
       added.push(row.id);
     }
 
+    // Changes to existing rows. Each is worked out from the row as it is now, and several about one row stack up.
+    const working = new Map<string, Row>();
+    const changed: string[] = [];
+    for (const update of updates) {
+      const found = findRow(current.sections, update.rowId);
+      if (!found) continue;
+      const row = working.get(update.rowId) ?? found.row;
+      const patch: Partial<RowFields> = {};
+      if (update.status) {
+        // Activity sheets keep a running status, so new developments go after it; the tracker replaces it.
+        const has = row.status && name(row.status).includes(name(update.status));
+        if (!has) patch.status = tracker || !row.status.trim() ? update.status : `${row.status.trim()}
+${update.status}`;
+      }
+      if (update.nextSteps && update.nextSteps !== row.nextSteps) patch.nextSteps = update.nextSteps;
+      if (tracker) {
+        if (update.owner && update.owner !== row.owner) patch.owner = update.owner;
+        if (update.responsibility && update.responsibility !== row.responsibility) patch.responsibility = update.responsibility;
+        if (update.priority && update.priority !== row.priority) patch.priority = update.priority;
+        if (update.dueDate) {
+          const days = daysBetween(current.weekOf, update.dueDate) + 1;
+          if (days >= 1) Object.assign(patch, { days, dueDate: null });
+          else Object.assign(patch, { days: null, dueDate: update.dueDate });
+        }
+      }
+      const keys = Object.keys(patch) as (keyof RowFields)[];
+      if (keys.length === 0) continue;
+      const before = found.row;
+      working.set(update.rowId, { ...row, ...patch });
+      ops.push({ type: "updateRow", rowId: update.rowId, patch });
+      // Undo puts back what the row held before the note, once per cell however many updates touched it.
+      const undoPatch = Object.fromEntries(keys.map((key) => [key, before[key]]));
+      undo.push({ type: "updateRow", rowId: update.rowId, patch: undoPatch as Partial<RowFields> });
+      if (!changed.includes(update.rowId)) changed.push(update.rowId);
+    }
+
+    if (ops.length === 0) return 0;
     dispatch(...ops);
     setFilter("all");
     setQueryText("");
-    flash(added[0]);
-    show(`Added ${added.length} ${added.length === 1 ? "row" : "rows"} to the sheet`, () => dispatch(...undo));
-    return added.length;
+    flash(changed[0] ?? added[0]);
+    const parts = [
+      added.length > 0 && `Added ${added.length} ${added.length === 1 ? "row" : "rows"}`,
+      changed.length > 0 && `${added.length > 0 ? "updated" : "Updated"} ${changed.length} ${changed.length === 1 ? "row" : "rows"}`,
+    ].filter(Boolean);
+    show(`${parts.join(" and ")}`, () => dispatch(...undo));
+    return added.length + changed.length;
   };
 
   const rowAction = (rowId: string, action: RowAction) => {
@@ -976,7 +1020,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
       )}
 
       {week && editing?.kind === "addNote" && (
-        <AddToSheet pmu={pmu} weekOf={week.weekOf} layout={layout} onAdd={addDrafts} onClose={() => setEditing(null)} />
+        <AddToSheet pmu={pmu} weekOf={week.weekOf} layout={layout} onApply={applyNote} onClose={() => setEditing(null)} />
       )}
 
       {editing?.kind === "newWeek" && (

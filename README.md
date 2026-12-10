@@ -8,7 +8,7 @@ A weekly priority tracker for three PMUs — **SGM**, **NSDF** and **Khelo India
 - Formatting: whole-row colour, single-cell colour, bold words, and red/blue/bold task text — all kept on Excel import and export.
 - Each week is its own sheet. Start a new week by carrying rows over (optionally leaving out finished ones).
 - Import `.xlsx`, download `.xlsx`, or print / save as PDF (A4 landscape).
-- **Add from note**: type or paste a note, record audio, or drop an audio file, and the AI turns it into rows (new groups included). Undo takes it all back. Needs the `GROQ_API_KEY` secret; audio and text go to Groq and recordings aren't kept.
+- **Add from note**: type or paste a note, record audio, or drop an audio file, and the AI adds new rows (new groups included) and updates the status, next steps (and on the tracker owner, priority, date) of rows already on the sheet. Undo takes it all back. Needs the `GROQ_API_KEY` secret; audio and text go to Groq and recordings aren't kept.
 
 ## Users
 

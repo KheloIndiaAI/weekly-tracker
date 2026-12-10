@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { FileAudio, Loader2, Mic, Pause, Play, Sparkles, Square } from "lucide-react";
-import { NOTE_MAX, type DraftRow } from "@/lib/ai-rows";
+import { NOTE_MAX, type DraftRow, type RowUpdate } from "@/lib/ai-rows";
 import { api, ApiError } from "@/lib/api";
 import { audioExtension, prepareAudio } from "@/lib/audio";
 import { formatSeconds } from "@/lib/dates";
@@ -12,9 +12,11 @@ import { MAX_RECORDING_SECONDS, useRecorder } from "./use-recorder";
 const EXAMPLES: Record<Layout, string> = {
   activity: `Type or paste a note, such as:
 CEO TOPS meeting held on 9 Dec, minutes to be drafted
-Site visit to Bhiwani planned for 18 Dec`,
+Site visit to Bhiwani planned for 18 Dec
+Steering Committee meeting is now confirmed for 15 Dec (updates the existing row)`,
   tracker: `Type or paste a note, such as:
-SAI Infra to submit the Gwalior velodrome DPR by 15 Dec, Sh Jeevan Babu, high priority`,
+SAI Infra to submit the Gwalior velodrome DPR by 15 Dec, Sh Jeevan Babu, high priority
+Army Rowing Node proposal received, DO letter sent (updates the existing row)`,
 };
 
 interface Pending {
@@ -45,20 +47,20 @@ async function transcribe(pmu: PmuId, file: File): Promise<string> {
 }
 
 /**
- * Typed or spoken notes, read by the AI into rows for the sheet. `onAdd` puts the rows on the sheet and
- * returns how many it added.
+ * Typed or spoken notes, read by the AI into new rows and updates to existing rows. `onApply` puts them on
+ * the sheet and returns how many changes it made.
  */
 export function AddToSheet({
   pmu,
   weekOf,
   layout,
-  onAdd,
+  onApply,
   onClose,
 }: {
   pmu: PmuId;
   weekOf: string;
   layout: Layout;
-  onAdd: (rows: DraftRow[]) => number;
+  onApply: (result: { rows: DraftRow[]; updates: RowUpdate[] }) => number;
   onClose: () => void;
 }) {
   const [text, setText] = useState("");
@@ -118,12 +120,15 @@ export function AddToSheet({
     setNotice("");
     setBusy("Reading the note…");
     try {
-      const { rows } = await api<{ rows: DraftRow[] }>(`/api/pmus/${pmu}/weeks/${weekOf}/extract`, "POST", { text: text.trim() });
-      if (rows.length === 0) {
-        setNotice("Nothing to add was found in that note. Try wording it as an activity or task.");
+      const { rows, updates } = await api<{ rows: DraftRow[]; updates: RowUpdate[] }>(`/api/pmus/${pmu}/weeks/${weekOf}/extract`, "POST", { text: text.trim() });
+      if (rows.length === 0 && updates.length === 0) {
+        setNotice("Nothing to add or update was found in that note. Try wording it as an activity or task, or naming the row it is about.");
         return;
       }
-      onAdd(rows);
+      if (onApply({ rows, updates }) === 0) {
+        setNotice("The rows in that note already say the same thing, so nothing changed.");
+        return;
+      }
       onClose();
     } catch (err) {
       setError(messageOf(err));
@@ -169,7 +174,7 @@ export function AddToSheet({
   const idle = !recording && !busy;
 
   return (
-    <Sheet title="Add to the sheet" onClose={onClose} canClose={canClose}>
+    <Sheet title="Add or update from a note" onClose={onClose} canClose={canClose}>
       <div className="space-y-4">
         {recovered && idle && (
           <div className="rounded-xl bg-warn-soft p-3 text-sm">

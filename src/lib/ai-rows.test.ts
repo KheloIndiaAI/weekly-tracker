@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calendar, instructions, parseExtraction, splitNote } from "./ai-rows";
+import { calendar, describeRows, instructions, parseExtraction, splitNote } from "./ai-rows";
 
 const note = "CEO TOPS meeting held on 9 December. Minutes to be drafted. Send the DPR by Friday.";
 
@@ -72,5 +72,39 @@ describe("prompt", () => {
     expect(activity).toContain("- Meetings & Coordination");
     expect(activity).toContain("component: the activity's own short name");
     expect(instructions("tracker", "2026-12-10", [])).toContain("the immediate action or task");
+  });
+});
+
+describe("updates to existing rows", () => {
+  const change = (over: Record<string, unknown> = {}) => ({
+    ref: "R2",
+    owner: "",
+    responsibility: "",
+    priority: "",
+    dueDate: null,
+    status: "Meeting held on 9 December",
+    nextSteps: "",
+    sourceQuote: "CEO TOPS meeting held on 9 December",
+    ...over,
+  });
+  const both = (updates: unknown[]) => JSON.stringify({ summary: "x", rows: [], updates });
+
+  it("keeps updates for rows that exist and drops unknown references and empty changes", () => {
+    const result = parseExtraction(both([change(), change({ ref: "R99" }), change({ status: "" })]), note, ["R1", "R2"])!;
+    expect(result.updates).toHaveLength(1);
+    expect(result.updates[0]).toMatchObject({ ref: "R2", status: "Meeting held on 9 December", priority: null });
+  });
+
+  it("reads a reply that has no updates at all, and a priority or date change", () => {
+    expect(parseExtraction(JSON.stringify({ summary: "x", rows: [] }), note)!.updates).toEqual([]);
+    const result = parseExtraction(both([change({ status: "", priority: "critical", dueDate: "2026-12-11" })]), note, ["R2"])!;
+    expect(result.updates[0]).toMatchObject({ priority: "Critical", dueDate: "2026-12-11" });
+  });
+
+  it("lists existing rows in the prompt only when there are some", () => {
+    const rows = [{ ref: "R1", group: "Meetings", component: "CEO TOPS", task: "Discuss the proposal", owner: "", status: "Not started", nextSteps: "" }];
+    expect(describeRows("activity", rows)).toBe("R1 | Meetings | CEO TOPS | Discuss the proposal | status: Not started");
+    expect(instructions("activity", "2026-12-10", ["Meetings"], rows)).toContain("Updating existing rows");
+    expect(instructions("activity", "2026-12-10", ["Meetings"])).not.toContain("Updating existing rows");
   });
 });

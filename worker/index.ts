@@ -17,6 +17,7 @@
 import type { Comment } from "../src/lib/comments";
 import { todayISO } from "../src/lib/dates";
 import { applyOp, carryForward, newId, type FillCell, type Section, type Week } from "../src/lib/sheet";
+import { EXISTING_ROWS_MAX } from "../src/lib/ai-rows";
 import { extractRows, GroqError, transcribeAudio } from "./groq";
 import { createSessionToken, readSessionToken, SESSION_DAYS } from "../src/lib/session";
 import { canAccess, canEdit, findUserId, homePath, isPmuId, PMU_IDS, PMUS, USERS, type PmuId, type User, type UserId } from "../src/lib/users";
@@ -307,12 +308,18 @@ async function extract(req: Request, env: Env, pmu: PmuId, weekOf: string): Prom
   const week = await getWeek(env, pmu, weekOf);
   if (!week) return fail("That week's sheet no longer exists.", 404);
   try {
+    // Every existing row is shown to the model with a short reference, so a note can update it.
+    const existing = week.sections
+      .flatMap((s) => s.rows.map((r) => ({ id: r.id, group: s.component, component: r.component, task: r.task, owner: r.owner, status: r.status, nextSteps: r.nextSteps })))
+      .slice(0, EXISTING_ROWS_MAX)
+      .map((r, index) => ({ ...r, ref: `R${index + 1}` }));
     const result = await extractRows(
       groq(env),
       PMUS[pmu].layout,
       parsed.data.text,
       todayISO(),
-      week.sections.map((s) => s.component).filter(Boolean)
+      week.sections.map((s) => s.component).filter(Boolean),
+      existing
     );
     return json(result);
   } catch (err) {
