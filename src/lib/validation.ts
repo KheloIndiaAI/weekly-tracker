@@ -59,7 +59,8 @@ export const createCommentSchema = z.object({
   body: z.string().trim().min(1, "Write a comment first.").max(2000, "Keep comments under 2,000 characters."),
 });
 
-export const patchCommentSchema = z.object({ resolved: z.boolean() });
+/** Resolving or reopening takes a row's conversation as a whole: the comments the person was looking at. */
+export const resolveCommentsSchema = z.object({ ids: z.array(z.string().min(1).max(64)).min(1).max(500), resolved: z.boolean() });
 
 /** A note to turn into rows. */
 export const extractSchema = z.object({ text: z.string().trim().min(1, "Type or say something first.").max(NOTE_MAX, "That note is too long. Split it in two.") });

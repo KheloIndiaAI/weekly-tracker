@@ -2,6 +2,8 @@
 import type { Section } from "./sheet";
 
 export const PAGE_SIZES = [10, 25, 50];
+/** How many rows a page holds until the person picks another number. */
+export const DEFAULT_PAGE_SIZE = 25;
 
 export const pageCount = (total: number, size: number) => Math.max(1, Math.ceil(total / size));
 

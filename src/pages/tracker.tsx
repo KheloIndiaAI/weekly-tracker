@@ -30,7 +30,7 @@ import { useToast } from "@/components/toast";
 import { btn, card, Empty, field, label, Menu, MenuItem, PmuBadge, Segmented, Sheet } from "@/components/ui";
 import { api } from "@/lib/api";
 import { indexComments, type Comment } from "@/lib/comments";
-import { addDays, daysBetween, formatDay, formatSheetDate, relativeTime, todayISO, uploadWeek, weekRange, weekTitle } from "@/lib/dates";
+import { addDays, daysBetween, mondayOf, relativeTime, todayISO, uploadWeek, weekRange } from "@/lib/dates";
 import { exportFileName, exportWorkbook, importWorkbook } from "@/lib/excel";
 import type { ImportResult } from "@/lib/import-rows";
 import { importPdf } from "@/lib/pdf";
@@ -118,6 +118,8 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   const [saving, setSaving] = useState<"idle" | "saving" | "error">("idle");
   const [editing, setEditing] = useState<Editing>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
+  const [spotlight, setSpotlight] = useState(false);
+  const flashTimer = useRef(0);
   const [query, setQueryText] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   /** The officer or team the sheet is narrowed to; "" for everyone. */
@@ -156,9 +158,12 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   }, []);
   const mode: ViewMode = view ?? "sheet";
 
-  const flash = (id: string) => {
+  /** `jumped`: the row was asked for from elsewhere, so its highlight stays up long enough to find it. */
+  const flash = (id: string, jumped = false) => {
+    window.clearTimeout(flashTimer.current);
     setFlashId(id);
-    setTimeout(() => setFlashId((current) => (current === id ? null : current)), 1700);
+    setSpotlight(jumped);
+    flashTimer.current = window.setTimeout(() => setFlashId(null), jumped ? 4000 : 1700);
   };
 
   const showAll = () => {
@@ -167,7 +172,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     setOfficer("");
   };
 
-  // Arriving from the admin's lists, or from "How admin sees it": show which row was meant.
+  // Arriving from a search result, a notification, the admin's lists or "How admin sees it": show which row was meant.
   const search = useSearch();
   useEffect(() => {
     const params = new URLSearchParams(search);
@@ -183,7 +188,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     setQuery("row", null);
     setQuery("comments", null);
     showAll();
-    setTimeout(() => flash(wanted), 400);
+    setTimeout(() => flash(wanted, true), 400);
     if (cell) {
       // The comment may be newer than the ones already loaded.
       api<{ comments: Comment[] }>(`/api/pmus/${pmu}/weeks/${week.weekOf}/comments`)
@@ -336,11 +341,12 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
         return false;
       }
     },
-    onResolve: async (id, resolved) => {
+    onResolve: async (ids, resolved) => {
       try {
-        const { comment } = await api<{ comment: Comment }>(`/api/pmus/${pmu}/comments/${id}`, "PATCH", { resolved });
-        setComments((list) => list.map((c) => (c.id === id ? comment : c)));
-        show(resolved ? "Comment resolved" : "Comment reopened");
+        const { comments: saved } = await api<{ comments: Comment[] }>(`/api/pmus/${pmu}/comments`, "PATCH", { ids, resolved });
+        const byId = new Map(saved.map((c) => [c.id, c]));
+        setComments((list) => list.map((c) => byId.get(c.id) ?? c));
+        show(resolved ? "Comments resolved" : "Comments reopened");
       } catch (err) {
         fail(err);
       }
@@ -512,7 +518,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     for (const draft of drafts) {
       const sectionId = sectionFor(draft.group);
       const row = blankRow({
-        component: tracker ? "" : draft.component,
+        component: draft.component,
         task: draft.task,
         responsibility: tracker ? draft.responsibility : "",
         status: draft.status,
@@ -584,7 +590,7 @@ ${update.status}`;
         break;
       }
       case "insertBelow":
-        startNewRow(section.id, index + 1, tracker ? {} : { component: row.component });
+        startNewRow(section.id, index + 1, { component: row.component });
         break;
       case "duplicate": {
         const copy = { ...structuredClone(row), id: newId() };
@@ -625,13 +631,13 @@ ${update.status}`;
 
   const deleteWeek = async () => {
     if (!week) return;
-    if (!window.confirm(`Delete the whole sheet for the week of ${formatDay(week.weekOf)}? This can't be undone.`)) return;
+    if (!window.confirm(`Delete the whole sheet for ${weekRange(week.weekOf)}? This can't be undone.`)) return;
     try {
       await api(`/api/pmus/${pmu}/weeks/${week.weekOf}`, "DELETE");
       const rest = (weeks ?? []).filter((w) => w !== week.weekOf);
       setWeeks(rest);
       await loadWeek(rest[0] ?? null);
-      show(`Deleted the week of ${formatDay(week.weekOf)}`);
+      show(`Deleted the week of ${weekRange(week.weekOf)}`);
     } catch (err) {
       fail(err);
     }
@@ -703,9 +709,8 @@ ${update.status}`;
     <div>
       <div className="print-only mb-2">
         <h1 className="text-center text-lg font-bold">
-          {info.name} {tracker ? "Activity Tracker" : "Priority Activity List"} ({week ? weekTitle(week.weekOf) : ""}){officerName ? ` - ${officerName}` : ""}
+          {info.name} {tracker ? "Activity Tracker" : "Priority Activity List"} ({week ? weekRange(week.weekOf) : ""}){officerName ? ` - ${officerName}` : ""}
         </h1>
-        {tracker && week && <p className="text-center text-xs">Week date: {formatSheetDate(week.weekOf)}</p>}
       </div>
 
       <header className="no-print mb-4 flex flex-wrap items-center gap-x-4 gap-y-3">
@@ -731,7 +736,7 @@ ${update.status}`;
               >
                 {weeks.map((w) => (
                   <option key={w} value={w}>
-                    {tracker ? `Week of ${formatDay(w)}` : weekRange(w)}
+                    {weekRange(w)}
                   </option>
                 ))}
               </select>
@@ -1001,6 +1006,7 @@ ${update.status}`;
                   serial={serial}
                   filtered={filtered}
                   flashId={flashId}
+                  spotlight={spotlight}
                   readOnly={readOnly}
                   commentColumn={commentColumn}
                   onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell })}
@@ -1018,6 +1024,7 @@ ${update.status}`;
                   serial={serial}
                   filtered={filtered}
                   flashId={flashId}
+                  spotlight={spotlight}
                   readOnly={readOnly}
                   commentColumn={commentColumn}
                   onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell })}
@@ -1224,7 +1231,7 @@ function NewWeekSheet({
     >
       <div className="space-y-5">
         <label className="block">
-          <span className={label}>{tracker ? "Week date" : "Week starting"}</span>
+          <span className={label}>Week starting</span>
           <input type="date" className={`${field} min-h-11`} value={weekOf} onChange={(event) => setWeekOf(event.target.value)} />
           {weekOf && (
             <span className={`mt-1 block text-xs ${taken ? "text-danger" : "text-muted"}`}>
@@ -1237,7 +1244,7 @@ function NewWeekSheet({
             <label className="flex items-start gap-3">
               <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--c-accent)]" checked={copy} onChange={(event) => setCopy(event.target.checked)} />
               <span>
-                <span className="block text-sm font-medium">Carry over rows from {tracker ? `the week of ${formatDay(current.weekOf)}` : weekRange(current.weekOf)}</span>
+                <span className="block text-sm font-medium">Carry over rows from {weekRange(current.weekOf)}</span>
                 <span className="block text-xs text-muted">
                   Status and next steps come along for you to update.
                 </span>
@@ -1308,7 +1315,7 @@ function ImportSheet({
             disabled={!result || busy || !weekOf}
             onClick={async () => {
               if (!result) return;
-              if (taken && !window.confirm(`Replace the existing sheet for ${formatDay(weekOf)} with this file? Comments and stars on that sheet will be removed.`)) return;
+              if (taken && !window.confirm(`Replace the existing sheet for ${weekRange(weekOf)} with this file? Comments and stars on that sheet will be removed.`)) return;
               setBusy(true);
               if (!(await onImport({ weekOf, sections: result.sections, replace: taken }))) setBusy(false);
             }}
@@ -1357,7 +1364,7 @@ function ImportSheet({
               <span className={label}>Save as the week of</span>
               <input type="date" className={`${field} min-h-11`} value={weekOf} onChange={(event) => setWeekOf(event.target.value)} />
               <span className={`mt-1 block text-xs ${taken ? "text-warn" : "text-muted"}`}>
-                {result.weekOf && result.weekOf !== weekOf ? `The file is dated ${formatDay(result.weekOf)}. ` : ""}
+                {result.weekOf && mondayOf(result.weekOf) !== mondayOf(weekOf) ? `The file is for ${weekRange(result.weekOf)}. ` : ""}
                 {taken ? "A sheet for this week exists and will be replaced." : weekRange(weekOf)}
               </span>
             </label>

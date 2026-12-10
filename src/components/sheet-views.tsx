@@ -17,6 +17,8 @@ export interface ViewProps {
   serial: Map<string, number>;
   filtered: boolean;
   flashId: string | null;
+  /** That row was jumped to from elsewhere: it is brought to the middle and stays highlighted longer. */
+  spotlight: boolean;
   /** Hides everything that edits: add buttons, group tools. */
   readOnly: boolean;
   /** What goes in the Comments column for a row. Left out when printing. */
@@ -53,8 +55,6 @@ function cellContent(key: ColumnKey, row: Row, props: ViewProps): ReactNode {
       return <RichText text={row.task} className={row.text === "normal" ? "" : `tx-${row.text}`} />;
     case "component":
       return <RichText text={row.component} className="font-semibold" />;
-    case "section":
-      return null;
     default:
       return <RichText text={row[key]} />;
   }
@@ -83,11 +83,8 @@ type TableColumn = Omit<ColumnDef, "key"> & { key: ColumnKey | "comments"; min?:
 
 /** The screen's columns: the sheet's own, plus the Comments column. */
 function tableColumns({ layout, star, commentColumn }: ViewProps): TableColumn[] {
-  // The tracker's component names head their groups, as in the other sheets, so they take no column of their own.
   // The number column is widened when a star sits beside each number.
-  const columns: TableColumn[] = LAYOUT_COLUMNS[layout]
-    .filter((c) => c.key !== "section")
-    .map((c) => (c.key === "sno" && star ? { ...c, width: c.width + 20, min: 52 } : { ...c }));
+  const columns: TableColumn[] = LAYOUT_COLUMNS[layout].map((c) => (c.key === "sno" && star ? { ...c, width: c.width + 20, min: 52 } : { ...c }));
   if (commentColumn) columns.push({ key: "comments", header: "Comments", width: 240, excel: 0 });
   return columns;
 }
@@ -130,13 +127,15 @@ function SectionTools({ section, props, align = "center" }: { section: PagedSect
   );
 }
 
-function useFlashScroll(flashId: string | null, root: HTMLElement | null, sections: PagedSection[]) {
+const flashClass = ({ flashId, spotlight }: ViewProps, row: Row) => (flashId !== row.id ? "" : spotlight ? "spotlight" : "flash");
+
+function useFlashScroll({ flashId, spotlight }: ViewProps, root: HTMLElement | null, sections: PagedSection[]) {
   useLayoutEffect(() => {
     if (!flashId || !root) return;
     const el = root.querySelector<HTMLElement>(`[data-row="${flashId}"]`);
-    el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    el?.scrollIntoView({ block: spotlight ? "center" : "nearest", behavior: "smooth" });
     // Also when the rows change: a row on another page only appears once that page is showing.
-  }, [flashId, root, sections]);
+  }, [flashId, spotlight, root, sections]);
 }
 
 /** The least width (at normal text size) that keeps a short column's words whole when the table is shrunk. */
@@ -168,7 +167,7 @@ export function SheetTable(props: ViewProps) {
   const columns = tableColumns(props);
   const ref = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLTableSectionElement>(null);
-  useFlashScroll(props.flashId, ref.current, sections);
+  useFlashScroll(props, ref.current, sections);
 
   // Group bands stick just under the header row, whatever height it wraps to.
   useLayoutEffect(() => {
@@ -256,7 +255,7 @@ export function SheetTable(props: ViewProps) {
                 <tr
                   key={row.id}
                   data-row={row.id}
-                  className={`task-row toned ${toneOf(props, section)} ${i === section.rows.length - 1 ? "tone-end" : ""} ${props.flashId === row.id ? "flash" : ""}`}
+                  className={`task-row toned ${toneOf(props, section)} ${i === section.rows.length - 1 ? "tone-end" : ""} ${flashClass(props, row)}`}
                   tabIndex={0}
                   onClick={(event) => {
                     const td = (event.target as HTMLElement).closest("td");
@@ -350,7 +349,7 @@ function CardBlock({ title, text, fill }: { title: string; text: string; fill: s
 export function SheetCards(props: ViewProps) {
   const { layout, sections } = props;
   const ref = useRef<HTMLDivElement>(null);
-  useFlashScroll(props.flashId, ref.current, sections);
+  useFlashScroll(props, ref.current, sections);
   const tracker = layout === "tracker";
 
   return (
@@ -380,11 +379,11 @@ export function SheetCards(props: ViewProps) {
                   <button
                     type="button"
                     onClick={() => props.onOpenRow(row.id)}
-                    className={`${fill} ${toneOf(props, section)} tone-card ${props.flashId === row.id ? "flash" : ""} block w-full rounded-2xl border border-line p-3.5 text-left shadow-sm transition-transform active:scale-[0.99]`}
+                    className={`${fill} ${toneOf(props, section)} tone-card ${flashClass(props, row)} block w-full rounded-2xl border border-line p-3.5 text-left shadow-sm transition-transform active:scale-[0.99]`}
                   >
                     <div className={`flex min-h-5 flex-wrap items-center gap-1.5 text-xs ${hasStar(props, row) ? "pl-6" : ""}`}>
                       <span className="font-semibold text-muted">#{props.serial.get(row.id)}</span>
-                      {!tracker && row.component && (
+                      {row.component && (
                         <span className={`rounded-md px-1.5 py-0.5 font-semibold ${fillClass(row, "component") || "bg-raised"}`}>
                           <RichText text={row.component} />
                         </span>

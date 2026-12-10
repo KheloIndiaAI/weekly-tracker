@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { PAGE_SIZES, pageCount, pageNumbers } from "@/lib/paging";
+import { DEFAULT_PAGE_SIZE, PAGE_SIZES, pageCount, pageNumbers } from "@/lib/paging";
 
 const storageName = (key: string) => `page-size:${key}`;
 
@@ -9,10 +9,10 @@ const storageName = (key: string) => `page-size:${key}`;
  * Which page of a list is showing. It goes back to the first when `resetKey` changes (a new filter or search).
  * With `storageKey` the person chooses how many rows a page holds, and that choice is remembered.
  */
-export function usePaging(total: number, { size: initial = PAGE_SIZES[0], resetKey = "", storageKey = "" } = {}) {
+export function usePaging(total: number, { resetKey = "", storageKey = "" } = {}) {
   const [size, setSizeState] = useState(() => {
     const saved = storageKey ? Number(localStorage.getItem(storageName(storageKey))) : 0;
-    return PAGE_SIZES.includes(saved) ? saved : initial;
+    return PAGE_SIZES.includes(saved) ? saved : DEFAULT_PAGE_SIZE;
   });
   const [at, setAt] = useState({ key: resetKey, page: 1 });
   if (at.key !== resetKey) setAt({ key: resetKey, page: 1 });

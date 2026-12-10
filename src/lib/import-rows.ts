@@ -91,8 +91,8 @@ export function hueName(hex: string): Highlight {
 }
 
 /**
- * Groups rows into sections. The layout decides what the Component column means: the merged cells that
- * group rows (Khelo India), or each row's own label under full-width group bands (SGM, NSDF).
+ * Groups rows into sections. A sheet is grouped by the headings across it, and Component labels each row.
+ * A Khelo India sheet with no headings (its older form) is grouped by its merged Component cells instead.
  */
 export function buildSections(rows: SourceRow[], layout: Layout): { sections: Section[]; rowCount: number } {
   const sections: Section[] = [];
@@ -106,6 +106,7 @@ export function buildSections(rows: SourceRow[], layout: Layout): { sections: Se
     return section;
   };
   const keep = (value: string) => (value === "-" ? "" : value);
+  const byComponent = layout === "tracker" && !rows.some((row) => row.band !== undefined);
 
   rows.forEach((source, index) => {
     if (source.band !== undefined) {
@@ -125,7 +126,7 @@ export function buildSections(rows: SourceRow[], layout: Layout): { sections: Se
     if (!Object.values(fields).some((value) => value && value !== "-")) return;
 
     let section = current as Section | null;
-    if (layout === "tracker") {
+    if (byComponent) {
       const key = source.componentMerge ?? (component ? `${component}@${index}` : "");
       const continues = section?.component === component && !source.componentMerge;
       if (!section || (key && key !== mergedKey && !continues)) section = startSection(component || "General");
@@ -136,7 +137,7 @@ export function buildSections(rows: SourceRow[], layout: Layout): { sections: Se
     const cellFills: [FillCell, Highlight][] = [];
     for (const [key, cell] of Object.entries(source.cells) as [Column, SourceCell][]) {
       const fillKey = FILL_OF[key];
-      if (!fillKey || (key === "component" && layout === "tracker")) continue;
+      if (!fillKey || (key === "component" && byComponent)) continue;
       cellFills.push([fillKey, cell.fill]);
     }
     const counts = new Map<Highlight, number>();
@@ -149,7 +150,7 @@ export function buildSections(rows: SourceRow[], layout: Layout): { sections: Se
 
     section.rows.push(
       blankRow({
-        component: layout === "activity" ? keep(component) : "",
+        component: byComponent ? "" : keep(component),
         task: keep(fields.task),
         responsibility: keep(fields.responsibility),
         status: keep(fields.status),

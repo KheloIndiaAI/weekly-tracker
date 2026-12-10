@@ -332,8 +332,8 @@ export function RowEditor({
                 list="component-options"
                 value={draft.component}
                 maxLength={300}
-                autoFocus={isNew}
-                placeholder="e.g. CEO TOPS Meeting"
+                autoFocus={isNew && !tracker}
+                placeholder={tracker ? "e.g. Coaching camps" : "e.g. CEO TOPS Meeting"}
                 onChange={(event) => edit({ component: event.target.value })}
               />
               <datalist id="component-options">
@@ -477,11 +477,7 @@ export function SectionEditor({
     <Sheet
       title={isNew ? `New ${noun.toLowerCase()}` : noun}
       subtitle={
-        isNew
-          ? layout === "tracker"
-            ? "A group of tasks, shown as one merged cell"
-            : "A heading band across the sheet, e.g. “Proposals/MoU”"
-          : `${count} ${count === 1 ? "row" : "rows"}`
+        isNew ? `A heading band across the sheet, e.g. “${layout === "tracker" ? "Fit India Movement" : "Proposals/MoU"}”` : `${count} ${count === 1 ? "row" : "rows"}`
       }
       onClose={onClose}
       footer={

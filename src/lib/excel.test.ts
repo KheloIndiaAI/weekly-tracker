@@ -8,7 +8,7 @@ const roundTrip = async (week: Week) => {
 };
 
 describe("Excel round trip", () => {
-  it("keeps the tracker layout: merged components, the week date, responsibility and fills", async () => {
+  it("keeps the tracker layout: group headings, row components, the week, responsibility and fills", async () => {
     const result = await roundTrip({
       pmu: "khelo-india",
       weekOf: "2026-11-20",
@@ -20,7 +20,7 @@ describe("Excel round trip", () => {
           id: "a",
           component: "Sports Infrastructure",
           rows: [
-            blankRow({ task: "Review projects", responsibility: "SAI Infra", status: "Line one\nLine two" }),
+            blankRow({ component: "Coaching camps", task: "Review projects", responsibility: "SAI Infra", status: "Line one\nLine two" }),
             blankRow({ task: "Sessions", status: "Done", highlight: "green" }),
             blankRow({ task: "Portal", text: "red", fills: { responsibility: "yellow" } }),
           ],
@@ -29,11 +29,12 @@ describe("Excel round trip", () => {
       ],
     });
 
-    expect(result.weekOf).toBe("2026-11-20");
+    // The file shows the week, so reading it back gives that week's Monday.
+    expect(result.weekOf).toBe("2026-11-16");
     expect(result.rowCount).toBe(4);
     expect(result.sections.map((s) => s.component)).toEqual(["Sports Infrastructure", "Misc."]);
     const [first, second, third] = result.sections[0].rows;
-    expect(first).toMatchObject({ task: "Review projects", responsibility: "SAI Infra" });
+    expect(first).toMatchObject({ component: "Coaching camps", task: "Review projects", responsibility: "SAI Infra" });
     expect(first.status).toBe("Line one\nLine two");
     expect(second.highlight).toBe("green");
     expect(third).toMatchObject({ text: "red", fills: { responsibility: "yellow" } });

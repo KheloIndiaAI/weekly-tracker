@@ -90,7 +90,7 @@ function NoticeList({
 }) {
   // Opening the list clears the alert. The ones that were new keep a dot while it stays open.
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
-  const paging = usePaging(notices.length, { size: 5 });
+  const paging = usePaging(notices.length);
   useEffect(() => {
     const ids = notices.filter((n) => !n.seen).map((n) => n.id);
     if (ids.length === 0) return;

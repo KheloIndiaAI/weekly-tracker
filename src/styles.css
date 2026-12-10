@@ -340,6 +340,20 @@ summary {
   }
 }
 
+/* A row jumped to from a search result, a notification or a list: the highlight holds before it fades. */
+/* In the table the cells alone take the colour: on the row as well, it would be laid on twice. */
+.spotlight:not(tr),
+.sheet-table tr.spotlight > td {
+  animation: spotlight 4s ease-in;
+}
+
+@keyframes spotlight {
+  from,
+  65% {
+    box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--c-accent) 10%, transparent);
+  }
+}
+
 /* ---------- Sheets (side panel / bottom sheet) ---------- */
 
 dialog.sheet {
@@ -420,6 +434,12 @@ dialog.sheet[open] {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  /* A change of colour, not movement, and without it there is nothing to show which row was meant. */
+  .spotlight:not(tr),
+  .sheet-table tr.spotlight > td {
+    animation-duration: 4s !important;
   }
 }
 

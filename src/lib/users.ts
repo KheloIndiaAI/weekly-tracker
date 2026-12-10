@@ -3,7 +3,7 @@ export type PmuId = (typeof PMU_IDS)[number];
 
 /**
  * How a PMU's sheet is laid out, following each team's own file.
- * - "tracker" (Khelo India): components are merged cells down column B; rows carry the task, responsibility, status and next steps.
+ * - "tracker" (Khelo India): groups are full-width bands; each row names its component, task, responsibility, status and next steps.
  * - "activity" (SGM, NSDF): groups are full-width bands; each row names its own component.
  */
 export type Layout = "tracker" | "activity";

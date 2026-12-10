@@ -10,7 +10,7 @@
 //  - Sheets: one D1 row per PMU per week. Saves carry a version number, so two people saving at once never
 //    overwrite each other: the later save is re-applied on top of the earlier one.
 //  - Comments: one D1 row each, on a sheet row or one of its cells (new ones on the whole row). Anyone who can open
-//    the PMU can comment and resolve; only the author can delete.
+//    the PMU can comment and resolve a row's conversation; only the author can delete.
 //  - Today's priorities: the super admin stars tasks, shown at the top of that PMU's sheet. A star ends when the task is done.
 //  - Notifications: a new priority, an admin's comment or follow-up note is listed for that PMU until it has seen it.
 //    A PMU's comment is listed for the super admin in the same way.
@@ -35,7 +35,7 @@ import {
   followupSchema,
   formatZodError,
   loginSchema,
-  patchCommentSchema,
+  resolveCommentsSchema,
   patchWeekSchema,
   seenNotificationsSchema,
   dismissNotificationsSchema,
@@ -450,21 +450,27 @@ async function addComment(req: Request, env: Env, user: User, pmu: PmuId, weekOf
   return json({ comment }, 201);
 }
 
-async function changeComment(req: Request, env: Env, user: User, pmu: PmuId, id: string): Promise<Response> {
+async function deleteComment(env: Env, user: User, pmu: PmuId, id: string): Promise<Response> {
   const row = await env.DB.prepare("SELECT * FROM comments WHERE id = ? AND pmu = ?").bind(id, pmu).first<CommentRow>();
   if (!row) return fail("That comment has been deleted.", 404);
-  if (req.method === "DELETE") {
-    if (row.author_id !== user.id) return fail("Only the person who wrote a comment can delete it.", 403);
-    await env.DB.prepare("DELETE FROM comments WHERE id = ?").bind(id).run();
-    await dropNotices(env, "source_id = ?", id);
-    return json({ ok: true });
-  }
-  const parsed = patchCommentSchema.safeParse(await body(req));
+  if (row.author_id !== user.id) return fail("Only the person who wrote a comment can delete it.", 403);
+  await env.DB.prepare("DELETE FROM comments WHERE id = ?").bind(id).run();
+  await dropNotices(env, "source_id = ?", id);
+  return json({ ok: true });
+}
+
+async function resolveComments(req: Request, env: Env, user: User, pmu: PmuId): Promise<Response> {
+  const parsed = resolveCommentsSchema.safeParse(await body(req));
   if (!parsed.success) return fail(formatZodError(parsed.error), 400);
-  const now = new Date().toISOString();
-  const [resolvedAt, resolvedBy] = parsed.data.resolved ? [now, user.name] : [null, null];
-  await env.DB.prepare("UPDATE comments SET resolved_at = ?, resolved_by = ? WHERE id = ?").bind(resolvedAt, resolvedBy, id).run();
-  return json({ comment: toComment({ ...row, resolved_at: resolvedAt, resolved_by: resolvedBy }) });
+  const { ids, resolved } = parsed.data;
+  const [resolvedAt, resolvedBy] = resolved ? [new Date().toISOString(), user.name] : [null, null];
+  const { results } = await env.DB.prepare(
+    "UPDATE comments SET resolved_at = ?, resolved_by = ? WHERE pmu = ? AND id IN (SELECT value FROM json_each(?)) RETURNING *"
+  )
+    .bind(resolvedAt, resolvedBy, pmu, JSON.stringify(ids))
+    .all<CommentRow>();
+  if (results.length === 0) return fail("Those comments have been deleted.", 404);
+  return json({ comments: results.map(toComment) });
 }
 
 const groq = (env: Env) => ({ key: env.GROQ_API_KEY, base: env.GROQ_BASE_URL });
@@ -656,12 +662,13 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     return notificationRoute(req, env, pmu, action);
   }
 
-  const commentMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/comments\/([A-Za-z0-9_-]{1,64})$/);
+  const commentMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/comments(?:\/([A-Za-z0-9_-]{1,64}))?$/);
   if (commentMatch) {
     const [, pmu, id] = commentMatch;
     if (!isPmuId(pmu)) return fail("No such PMU", 404);
     if (!canAccess(user, pmu)) return fail("This login can't open that PMU.", 403);
-    if (method === "PATCH" || method === "DELETE") return changeComment(req, env, user, pmu, id);
+    if (!id && method === "PATCH") return resolveComments(req, env, user, pmu);
+    if (id && method === "DELETE") return deleteComment(env, user, pmu, id);
     return fail("Method not allowed", 405);
   }
 

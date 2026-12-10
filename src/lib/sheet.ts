@@ -233,7 +233,7 @@ export function groupTones(sections: Section[]): Map<string, string> {
 
 // ---------- Layouts ----------
 
-export type ColumnKey = "sno" | "section" | FillCell;
+export type ColumnKey = "sno" | FillCell;
 
 export interface ColumnDef {
   key: ColumnKey;
@@ -248,7 +248,7 @@ export interface ColumnDef {
 export const LAYOUT_COLUMNS: Record<Layout, ColumnDef[]> = {
   tracker: [
     { key: "sno", header: "S.No.", width: 52, excel: 5.1, center: true },
-    { key: "section", header: "Component", width: 136, excel: 13, center: true },
+    { key: "component", header: "Component", width: 150, excel: 16 },
     { key: "task", header: "Immediate Action / Task", width: 300, excel: 34 },
     { key: "responsibility", header: "Responsibility\n(Officer / Team)", width: 168, excel: 16 },
     { key: "status", header: "Status", width: 300, excel: 34 },
@@ -264,7 +264,7 @@ export const LAYOUT_COLUMNS: Record<Layout, ColumnDef[]> = {
 };
 
 /** What the groups of rows are called in each layout. */
-export const SECTION_NAME: Record<Layout, string> = { tracker: "Component", activity: "Group" };
+export const SECTION_NAME: Record<Layout, string> = { tracker: "Group", activity: "Group" };
 
 export function hasColumn(layout: Layout, key: ColumnKey): boolean {
   return LAYOUT_COLUMNS[layout].some((column) => column.key === key);

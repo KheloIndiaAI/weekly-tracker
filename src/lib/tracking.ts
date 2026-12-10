@@ -83,7 +83,7 @@ export function trackedItems(entries: Entry[], followups: Followup[]): TrackedIt
           rowId: row.id,
           serial,
           title: rowTitle(row, PMUS[pmu].layout),
-          detail: tracker ? "" : clip(row.task, 220),
+          detail: clip(tracker ? row.component : row.task, 220),
           responsibility: row.responsibility,
           done: isDone(row),
           status: row.status,

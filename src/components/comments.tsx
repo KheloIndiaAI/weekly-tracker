@@ -11,7 +11,8 @@ export interface CommentActions {
   me: UserId;
   /** Resolves to true once saved. */
   onAdd: (rowId: string, body: string) => Promise<boolean>;
-  onResolve: (id: string, resolved: boolean) => void;
+  /** Resolves or reopens a row's conversation as a whole. */
+  onResolve: (ids: string[], resolved: boolean) => void;
   onDelete: (id: string) => void;
 }
 
@@ -133,10 +134,8 @@ function Composer({
 
 function Bubble({ comment, actions, layout }: { comment: Comment; actions: CommentActions; layout: Layout }) {
   const mine = comment.authorId === actions.me;
-  const resolved = Boolean(comment.resolvedAt);
-  const tool = "inline-flex min-h-8 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted transition-colors";
   return (
-    <li className={`flex items-start gap-2.5 ${mine ? "flex-row-reverse" : ""} ${resolved ? "opacity-60" : ""}`}>
+    <li className={`flex items-start gap-2.5 ${mine ? "flex-row-reverse" : ""} ${comment.resolvedAt ? "opacity-60" : ""}`}>
       <Avatar comment={comment} />
       <div className={`flex min-w-0 max-w-[85%] flex-col ${mine ? "items-end" : "items-start"}`}>
         <p className="flex flex-wrap items-baseline gap-x-2 text-xs">
@@ -153,24 +152,17 @@ function Bubble({ comment, actions, layout }: { comment: Comment; actions: Comme
         >
           {comment.body}
         </p>
-        <div className="mt-0.5 flex flex-wrap items-center gap-1">
-          {resolved && <span className="text-xs text-good">Resolved by {comment.resolvedBy}</span>}
-          <button type="button" className={`${tool} hover:bg-raised hover:text-ink`} onClick={() => actions.onResolve(comment.id, !resolved)}>
-            {resolved ? <RotateCcw className="h-3.5 w-3.5" aria-hidden /> : <Check className="h-3.5 w-3.5" aria-hidden />}
-            {resolved ? "Reopen" : "Resolve"}
+        {mine && (
+          <button
+            type="button"
+            aria-label="Delete this comment"
+            title="Delete"
+            className="mt-0.5 inline-flex min-h-8 items-center rounded-md px-1.5 text-muted transition-colors hover:bg-danger-soft hover:text-danger"
+            onClick={() => window.confirm("Delete this comment?") && actions.onDelete(comment.id)}
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden />
           </button>
-          {mine && (
-            <button
-              type="button"
-              aria-label="Delete this comment"
-              title="Delete"
-              className={`${tool} hover:bg-danger-soft hover:text-danger`}
-              onClick={() => window.confirm("Delete this comment?") && actions.onDelete(comment.id)}
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden />
-            </button>
-          )}
-        </div>
+        )}
       </div>
     </li>
   );
@@ -197,10 +189,20 @@ export function CommentPanel({
   const [showResolved, setShowResolved] = useState(false);
   const open = comments.filter((c) => !c.resolvedAt);
   const resolved = comments.filter((c) => c.resolvedAt);
+  const lastResolved = [...resolved].sort((a, b) => a.resolvedAt!.localeCompare(b.resolvedAt!)).at(-1);
+  const settle = (list: Comment[], value: boolean) => actions.onResolve(list.map((c) => c.id), value);
+  // One button for the whole conversation: Resolve while any comment is open, then Reopen.
+  const settleButton = comments.length > 0 && (
+    <button type="button" className={`${btn.secondary} min-h-9`} onClick={() => (open.length ? settle(open, true) : settle(resolved, false))}>
+      {open.length ? <Check className="h-4 w-4" aria-hidden /> : <RotateCcw className="h-4 w-4" aria-hidden />}
+      {open.length ? "Resolve" : "Reopen"}
+    </button>
+  );
   return (
     <Sheet
       title={title}
       subtitle={subtitle}
+      actions={settleButton}
       onClose={onClose}
       footer={<Composer placeholder="Add a comment…" autoFocus onPost={(body) => actions.onAdd(rowId, body)} />}
     >
@@ -213,7 +215,7 @@ export function CommentPanel({
             onClick={() => setShowResolved((v) => !v)}
           >
             <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showResolved ? "rotate-180" : ""}`} aria-hidden />
-            {resolved.length} resolved
+            {resolved.length} resolved by {lastResolved?.resolvedBy}
           </button>
           {showResolved && (
             <ul className="mt-2 space-y-4 border-b border-line pb-4">

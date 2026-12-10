@@ -4,9 +4,9 @@ import type { Layout } from "./users";
 
 /** One row the AI read out of a note. Fields the sheet's layout doesn't use come back empty. */
 export interface DraftRow {
-  /** The group (activity sheets) or component (tracker sheet) the row belongs under. */
+  /** The group heading the row belongs under. */
   group: string;
-  /** Activity sheets: the row's own component label. */
+  /** The row's own component label. */
   component: string;
   /** Description (activity sheets) or Immediate Action / Task (tracker sheet). */
   task: string;
@@ -182,7 +182,7 @@ export function describeRows(layout: Layout, rows: ExistingRow[]): string {
   return rows
     .map((r) =>
       layout === "tracker"
-        ? `${r.ref} | ${clip(r.group, 40)} | ${clip(r.task, 100)} | responsibility: ${clip(r.responsibility, 30)} | status: ${clip(r.status, 50)}`
+        ? `${r.ref} | ${clip(r.group, 40)} | ${clip(r.component, 40)} | ${clip(r.task, 90)} | responsibility: ${clip(r.responsibility, 30)} | status: ${clip(r.status, 50)}`
         : `${r.ref} | ${clip(r.group, 40)} | ${clip(r.component, 50)} | ${clip(r.task, 80)} | status: ${clip(r.status, 50)}`
     )
     .join("\n");
@@ -197,8 +197,8 @@ const LAYOUT_RULES: Record<Layout, string> = {
 - nextSteps: what happens next. Empty if the note doesn't say.
 - responsibility: leave as "". This sheet has no such column.`,
   tracker: `This sheet is an action tracker. Each row is one task, with these columns:
-- group: the component the task belongs under. When one of the existing components fits, copy its name exactly. Otherwise give a short new component name (2 to 6 words).
-- component: leave as "". This sheet has no such column.
+- group: the group heading the row sits under. When one of the existing groups fits, copy its name exactly. Otherwise give a short new group name (2 to 6 words).
+- component: the short name of what the task is about, for example "Coaching camps".
 - task: the immediate action or task, short, starting with a verb.
 - responsibility: the officer or team responsible, if named, otherwise "".
 - status: where the task stands now, if the note says, otherwise "". Write dates as stated; copy weekday dates from the calendar.

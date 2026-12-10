@@ -53,10 +53,24 @@ export function dateToISO(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** Reads "20-Nov-2026", "20 Nov 2026", "20/11/2026" or "2026-11-20". */
+// A week as weekRange writes it: "7 – 11 Dec 2026", "30 Nov – 4 Dec 2026" or "28 Dec 2026 – 1 Jan 2027".
+const WEEK_RANGE = /(\d{1,2})(?: ([A-Za-z]{3}))?(?: (\d{4}))? ?– ?\d{1,2} ([A-Za-z]{3}) (\d{4})/;
+
+const monthOf = (name: string) => MONTHS.findIndex((month) => month.toLowerCase() === name.slice(0, 3).toLowerCase());
+
+/** The first day of a week written as a range. Whatever the first day leaves out is the same as the last day's. */
+function rangeStart(match: RegExpMatchArray): string | null {
+  const [, day, month, year, endMonth, endYear] = match;
+  const index = monthOf(month ?? endMonth);
+  return index < 0 ? null : checked(Number(year ?? endYear), index + 1, Number(day));
+}
+
+/** Reads "20-Nov-2026", "20 Nov 2026", "20/11/2026", "2026-11-20" or a week range, which gives its first day. */
 export function parseLooseDate(text: string): string | null {
   const value = text.trim();
   if (isRealDate(value)) return value;
+  const range = value.match(new RegExp(`^${WEEK_RANGE.source}$`));
+  if (range) return rangeStart(range);
   let match = value.match(/^(\d{1,2})[-\s/.]([A-Za-z]{3,9})[-\s/.,]+(\d{4})$/);
   if (match) {
     const month = MONTHS.findIndex((name) => name.toLowerCase() === match![2].slice(0, 3).toLowerCase());
@@ -82,30 +96,21 @@ export function relativeTime(iso: string, now = Date.now()): string {
   return days === 1 ? "yesterday" : `${days} days ago`;
 }
 
-function ordinal(n: number): string {
-  const tail = n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");
-  return `${n}${tail}`;
-}
-
-/** "7th Dec to 11th Dec", the working week as the activity lists title it. */
-export function weekTitle(weekOf: string): string {
-  const end = addDays(weekOf, 4);
-  const part = (iso: string) => `${ordinal(Number(iso.slice(8)))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}`;
-  return `${part(weekOf)} to ${part(end)}`;
-}
-
-/** "7 – 11 Dec 2026". */
+/** "7 – 11 Dec 2026": the working week a date is in. This is how a week is written everywhere. */
 export function weekRange(weekOf: string): string {
-  const end = addDays(weekOf, 4);
-  const [y1, m1, d1] = weekOf.split("-").map(Number);
+  const start = mondayOf(weekOf);
+  const end = addDays(start, 4);
+  const [y1, m1, d1] = start.split("-").map(Number);
   const [y2, m2, d2] = end.split("-").map(Number);
-  if (y1 !== y2) return `${formatDay(weekOf)} – ${formatDay(end)}`;
+  if (y1 !== y2) return `${formatDay(start)} – ${formatDay(end)}`;
   if (m1 !== m2) return `${d1} ${MONTHS[m1 - 1]} – ${d2} ${MONTHS[m2 - 1]} ${y2}`;
   return `${d1} – ${d2} ${MONTHS[m2 - 1]} ${y2}`;
 }
 
 /** Finds the first date in a title such as "Priority Activity List (7th Dec to 11th Dec)". */
 export function dateInTitle(text: string, fallbackYear: number): string | null {
+  const range = text.match(WEEK_RANGE);
+  if (range) return rangeStart(range);
   const match = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\b(?:,?\s+(\d{4}))?/);
   if (!match) return null;
   const month = MONTHS.findIndex((name) => name.toLowerCase() === match[2].slice(0, 3).toLowerCase());

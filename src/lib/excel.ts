@@ -1,5 +1,5 @@
 import type ExcelJS from "exceljs";
-import { dateInTitle, dateToISO, formatDay, parseLooseDate, weekTitle } from "./dates";
+import { dateInTitle, dateToISO, parseLooseDate, weekRange } from "./dates";
 import { buildSections, clean, hueName, matchHeader, type Column, type ImportResult, type SourceRow } from "./import-rows";
 import { fromRuns, toRuns } from "./richtext";
 import {
@@ -130,8 +130,7 @@ function findWeekDate(sheet: ExcelJS.Worksheet, headerRow: number, used: Set<num
 }
 
 /**
- * Reads a PMU sheet. The layout decides what the Component column means: the merged cells that group
- * rows (Khelo India), or each row's own label under full-width group bands (SGM, NSDF).
+ * Reads a PMU sheet. Rows are grouped by the headings across it; see `buildSections` for a sheet without any.
  */
 export async function importWorkbook(file: ArrayBuffer, layout: Layout): Promise<ImportResult> {
   const Excel = await loadExcel();
@@ -200,7 +199,6 @@ export async function importWorkbook(file: ArrayBuffer, layout: Layout): Promise
 const thin = { style: "thin" as const, color: { argb: "FF7F7F7F" } };
 const border = { top: thin, left: thin, bottom: thin, right: thin };
 const solid = (hex: string): ExcelJS.Fill => ({ type: "pattern", pattern: "solid", fgColor: { argb: `FF${hex}` } });
-const excelDate = (iso: string) => new Date(`${iso}T00:00:00Z`);
 
 function rich(text: string, font: Partial<ExcelJS.Font>): ExcelJS.CellValue {
   const runs = toRuns(text);
@@ -219,18 +217,11 @@ function estimateHeight(values: string[], widths: number[], size: number): numbe
 }
 
 export function exportFileName(week: Pick<Week, "pmu" | "weekOf">): string {
-  return `Activity Tracker - ${PMUS[week.pmu].name} - ${formatDay(week.weekOf)}.xlsx`;
+  return `Activity Tracker - ${PMUS[week.pmu].name} - ${weekRange(week.weekOf)}.xlsx`;
 }
 
-function cellValue(key: ColumnKey, row: Row, section: Section, serial: number, font: Partial<ExcelJS.Font>) {
-  switch (key) {
-    case "sno":
-      return serial;
-    case "section":
-      return section.component;
-    default:
-      return rich(row[key], font);
-  }
+function cellValue(key: ColumnKey, row: Row, serial: number, font: Partial<ExcelJS.Font>) {
+  return key === "sno" ? serial : rich(row[key], font);
 }
 
 export async function exportWorkbook(week: Week): Promise<Blob> {
@@ -258,7 +249,7 @@ export async function exportWorkbook(week: Week): Promise<Blob> {
     sheet.getRow(1).height = 28;
     sheet.mergeCells(2, 1, 2, last);
     const subtitle = sheet.getCell(2, 1);
-    subtitle.value = `Priority Activity List (${weekTitle(week.weekOf)})`;
+    subtitle.value = `Priority Activity List (${weekRange(week.weekOf)})`;
     subtitle.fill = solid("AEAEAE");
     subtitle.font = { name: "Arial", size: 11, bold: true };
     subtitle.alignment = { horizontal: "center", vertical: "middle" };
@@ -278,10 +269,9 @@ export async function exportWorkbook(week: Week): Promise<Blob> {
     cell.border = border;
   });
   if (layout === "tracker") {
-    // The sheet's date sits just right of the header, where the PMU's own file keeps it.
+    // The sheet's week sits just right of the header, where the PMU's own file keeps its date.
     const weekCell = head.getCell(last + 1);
-    weekCell.value = excelDate(week.weekOf);
-    weekCell.numFmt = "dd-mmm-yyyy";
+    weekCell.value = weekRange(week.weekOf);
     weekCell.font = { name: "Arial", size: 9, bold: true };
     weekCell.alignment = { horizontal: "left", vertical: "middle" };
   }
@@ -291,35 +281,31 @@ export async function exportWorkbook(week: Week): Promise<Blob> {
   let serial = 1;
   for (const section of week.sections) {
     if (section.rows.length === 0) continue;
-    if (layout === "activity") {
-      sheet.mergeCells(r, 1, r, last);
-      const band = sheet.getCell(r, 1);
-      band.value = section.component;
-      band.fill = solid("D0D0D0");
-      band.font = { name: "Arial", size: 11, bold: true };
-      band.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-      band.border = border;
-      sheet.getRow(r).height = 22;
-      r++;
-    }
-    const first = r;
+    sheet.mergeCells(r, 1, r, last);
+    const band = sheet.getCell(r, 1);
+    band.value = section.component;
+    band.fill = solid("D0D0D0");
+    band.font = { name: "Arial", size: 11, bold: true };
+    band.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+    band.border = border;
+    sheet.getRow(r).height = 22;
+    r++;
     for (const row of section.rows) {
-      writeRow(sheet.getRow(r), serial++, section, row, layout, size);
+      writeRow(sheet.getRow(r), serial++, row, layout, size);
       r++;
     }
-    if (layout === "tracker" && r - 1 > first) sheet.mergeCells(first, 2, r - 1, 2);
   }
 
   const buffer = await workbook.xlsx.writeBuffer();
   return new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
 
-function writeRow(target: ExcelJS.Row, serial: number, section: Section, row: Row, layout: Layout, size: number) {
+function writeRow(target: ExcelJS.Row, serial: number, row: Row, layout: Layout, size: number) {
   const columns = LAYOUT_COLUMNS[layout];
   const color = TEXT_COLOR[row.text];
   const textCells = new Set<ColumnKey>(["task"]);
   target.height = estimateHeight(
-    columns.map(({ key }) => (key === "sno" || key === "section" ? "" : String(row[key as keyof Row] ?? ""))),
+    columns.map(({ key }) => (key === "sno" ? "" : String(row[key] ?? ""))),
     columns.map((c) => c.excel),
     size
   );
@@ -330,14 +316,14 @@ function writeRow(target: ExcelJS.Row, serial: number, section: Section, row: Ro
     const font: Partial<ExcelJS.Font> = {
       name: "Arial",
       size,
-      bold: key === "section" || styled,
+      bold: styled || (key === "component" && layout === "tracker"),
       ...(styled && color ? { color: { argb: `FF${color}` } } : {}),
     };
-    cell.value = cellValue(key, row, section, serial, font);
+    cell.value = cellValue(key, row, serial, font);
     cell.font = font;
     cell.border = border;
     cell.alignment = { horizontal: center ? "center" : "left", vertical: layout === "tracker" ? "middle" : "top", wrapText: true };
-    if (key === "sno" || key === "section") return;
+    if (key === "sno") return;
     const fill = row.fills[key as FillCell] ?? (row.highlight !== "none" ? row.highlight : null);
     if (fill && fill !== "none") cell.fill = solid(HIGHLIGHT_FILL[fill]);
   });

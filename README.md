@@ -2,7 +2,7 @@
 
 An activity tracker for three PMUs — **SGM**, **NSDF** and **Khelo India** — that looks and prints like their Excel sheets and edits like a doc.
 
-- **Khelo India** uses the action-tracker layout: components as merged cells, with a task, the officer or team responsible, status and next steps on each row.
+- **Khelo India** uses the action-tracker layout: group bands across the sheet, with a component, task, the officer or team responsible, status and next steps on each row. An uploaded sheet with no heading rows is grouped by its Component cells instead.
 - **SGM** and **NSDF** use the priority-activity-list layout: group bands across the sheet, a component per row, status and next step.
 - Tap a row to edit it in a side panel (desktop) or bottom sheet (phone). Changes save as you go, with undo for deletes.
 - Formatting: whole-row colour, single-cell colour, bold words, and red/blue/bold task text — all kept on Excel import and export, and read from PDF uploads.

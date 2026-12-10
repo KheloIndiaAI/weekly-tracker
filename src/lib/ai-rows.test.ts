@@ -99,7 +99,7 @@ describe("updates to existing rows", () => {
   it("lists existing rows in the prompt only when there are some", () => {
     const rows = [{ ref: "R1", group: "Meetings", component: "CEO TOPS", task: "Discuss the proposal", responsibility: "", status: "Not started", nextSteps: "" }];
     expect(describeRows("activity", rows)).toBe("R1 | Meetings | CEO TOPS | Discuss the proposal | status: Not started");
-    expect(describeRows("tracker", rows)).toBe("R1 | Meetings | Discuss the proposal | responsibility:  | status: Not started");
+    expect(describeRows("tracker", rows)).toBe("R1 | Meetings | CEO TOPS | Discuss the proposal | responsibility:  | status: Not started");
     expect(instructions("activity", "2026-12-10", ["Meetings"], rows)).toContain("Updating existing rows");
     expect(instructions("activity", "2026-12-10", ["Meetings"])).not.toContain("Updating existing rows");
   });

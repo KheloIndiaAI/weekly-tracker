@@ -56,12 +56,15 @@ export function Sheet({
   subtitle,
   onClose,
   canClose = () => true,
+  actions,
   toolbar,
   footer,
   children,
 }: {
   title: string;
   subtitle?: ReactNode;
+  /** Buttons beside the close button. */
+  actions?: ReactNode;
   /** A row of actions under the title, kept in view while the panel scrolls. */
   toolbar?: ReactNode;
   onClose: () => void;
@@ -103,9 +106,13 @@ export function Sheet({
               <h2 className="text-lg font-semibold leading-tight">{title}</h2>
               {subtitle && <div className="mt-0.5 text-sm text-muted">{subtitle}</div>}
             </div>
-            <button type="button" className={`${btn.icon} -mr-2 -mt-1`} onClick={tryClose} aria-label="Close">
-              <X className="h-5 w-5" />
-            </button>
+            {/* Close comes first in the page, so opening the panel never lands the keyboard on another action. */}
+            <div className="-mr-2 -mt-1 flex shrink-0 flex-row-reverse items-center gap-1.5">
+              <button type="button" className={btn.icon} onClick={tryClose} aria-label="Close">
+                <X className="h-5 w-5" />
+              </button>
+              {actions}
+            </div>
           </div>
           {toolbar && <div className="-mx-1 mt-2">{toolbar}</div>}
         </div>
