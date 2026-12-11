@@ -5,7 +5,6 @@ import { relativeTime } from "@/lib/dates";
 import { noticeLabel, type Notice } from "@/lib/notifications";
 import { navigate } from "@/lib/router";
 import type { PmuId } from "@/lib/users";
-import { Pagination, usePaging } from "./pagination";
 import { btn, Menu } from "./ui";
 
 const ICON = { priority: Star, comment: MessageSquare, followup: BellRing };
@@ -14,14 +13,13 @@ const ICON = { priority: Star, comment: MessageSquare, followup: BellRing };
 function target(notice: Notice): string {
   const { pmu } = notice;
   if (notice.kind === "followup") return `/${pmu}/admin-view?s=${encodeURIComponent(`${pmu}:${notice.sectionId}`)}`;
-  const sheet = `/${pmu}?week=${notice.weekOf}&row=${notice.rowId}`;
-  return notice.kind === "comment" ? `${sheet}&comments=${notice.cell ?? "row"}` : sheet;
+  return `/${pmu}?week=${notice.weekOf}&row=${notice.rowId}`;
 }
 
 /** Notifications not yet dismissed, read again every 30 seconds and whenever the tab is opened again. */
-function useNotices(pmu: PmuId | null) {
+function useNotices(pmu: PmuId) {
   const [notices, setNotices] = useState<Notice[]>([]);
-  const base = pmu ? `/api/pmus/${pmu}/notifications` : "/api/admin/notifications";
+  const base = `/api/pmus/${pmu}/notifications`;
 
   const refresh = useCallback(async () => {
     try {
@@ -74,14 +72,12 @@ function useNotices(pmu: PmuId | null) {
 }
 
 function NoticeList({
-  forAdmin,
   notices,
   onSeen,
   onDismiss,
   onClearAll,
   close,
 }: {
-  forAdmin: boolean;
   notices: Notice[];
   onSeen: (ids: string[]) => void;
   onDismiss: (id: string) => void;
@@ -90,7 +86,6 @@ function NoticeList({
 }) {
   // Opening the list clears the alert. The ones that were new keep a dot while it stays open.
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
-  const paging = usePaging(notices.length);
   useEffect(() => {
     const ids = notices.filter((n) => !n.seen).map((n) => n.id);
     if (ids.length === 0) return;
@@ -112,7 +107,7 @@ function NoticeList({
         <p className="px-3 pb-2 text-sm text-muted">You're all caught up.</p>
       ) : (
         <ul className="max-h-[60dvh] overflow-y-auto">
-          {notices.slice(paging.start, paging.start + paging.size).map((notice) => {
+          {notices.map((notice) => {
             const Icon = ICON[notice.kind];
             return (
               <li key={notice.id} className="flex items-start rounded-lg transition-colors hover:bg-raised">
@@ -128,7 +123,7 @@ function NoticeList({
                   <Icon className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5 text-xs font-semibold text-muted">
-                      {noticeLabel(notice, forAdmin)}
+                      {noticeLabel(notice)}
                       {fresh.has(notice.id) && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" role="img" aria-label="New" />}
                     </span>
                     <span className="line-clamp-2 text-sm font-medium text-ink">{notice.title || "(untitled)"}</span>
@@ -152,13 +147,12 @@ function NoticeList({
           })}
         </ul>
       )}
-      <Pagination paging={paging} noun="notification" compact className="px-2 pt-2" />
     </div>
   );
 }
 
-/** Alerts in the top bar: how many are new, and what they are. `pmu` is null for the super admin. */
-export function NotificationBell({ pmu }: { pmu: PmuId | null }) {
+/** Alerts in the top bar for a PMU: how many are new, and what they are. The super admin has none. */
+export function NotificationBell({ pmu }: { pmu: PmuId }) {
   const { notices, markSeen, dismiss, clearAll } = useNotices(pmu);
   const count = notices.filter((n) => !n.seen).length;
 
@@ -179,7 +173,7 @@ export function NotificationBell({ pmu }: { pmu: PmuId | null }) {
         </>
       }
     >
-      {(close) => <NoticeList forAdmin={pmu === null} notices={notices} onSeen={markSeen} onDismiss={dismiss} onClearAll={clearAll} close={close} />}
+      {(close) => <NoticeList notices={notices} onSeen={markSeen} onDismiss={dismiss} onClearAll={clearAll} close={close} />}
     </Menu>
   );
 }

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { NOTE_MAX } from "./ai-rows";
+import { CELL_NOTE_MAX } from "./cells";
+import { COMMENT_MAX } from "./comments";
 import { isRealDate } from "./dates";
 import { FILL_CELLS, HIGHLIGHTS, TEXT_STYLES } from "./sheet";
 
@@ -54,10 +56,11 @@ export function formatZodError(error: z.ZodError): string {
   return issue ? `${issue.path.join(".") || "request"}: ${issue.message}` : "Invalid request";
 }
 
-export const createCommentSchema = z.object({
-  rowId: z.string().min(1).max(64),
-  body: z.string().trim().min(1, "Write a comment first.").max(2000, "Keep comments under 2,000 characters."),
-});
+/** What the super admin's box on a row now says. Empty takes the comment away. */
+export const rowCommentSchema = z.object({ body: z.string().trim().max(COMMENT_MAX, "That comment is too long.") });
+
+/** A PMU's private comment on a cell. Empty takes it away. */
+export const cellNoteSchema = z.object({ body: z.string().trim().max(CELL_NOTE_MAX, "Keep comments under 2,000 characters.") });
 
 /** Resolving or reopening takes a row's conversation as a whole: the comments the person was looking at. */
 export const resolveCommentsSchema = z.object({ ids: z.array(z.string().min(1).max(64)).min(1).max(500), resolved: z.boolean() });

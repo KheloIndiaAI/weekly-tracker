@@ -21,23 +21,24 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { CommentPanel, CommentPreview, type CommentActions } from "@/components/comments";
+import { CellPopup } from "@/components/cell-extras";
+import { CommentCell, type CommentActions } from "@/components/comments";
+import { useCellExtras } from "@/components/use-cell-extras";
 import { RowViewer } from "@/components/row-viewer";
 import { RowEditor, SectionEditor, type RowAction } from "@/components/editors";
-import { Pagination, usePaging, usePrinting } from "@/components/pagination";
+import { usePrinting } from "@/lib/use-printing";
 import { SheetCards, SheetTable } from "@/components/sheet-views";
 import { useToast } from "@/components/toast";
 import { btn, card, Empty, field, label, Menu, MenuItem, PmuBadge, Segmented, Sheet } from "@/components/ui";
 import { api } from "@/lib/api";
 import { indexComments, type Comment } from "@/lib/comments";
 import { addDays, daysBetween, mondayOf, relativeTime, todayISO, uploadWeek, weekRange } from "@/lib/dates";
-import { exportFileName, exportWorkbook, importWorkbook } from "@/lib/excel";
+import { exportFileName, exportWorkbook } from "@/lib/excel";
+import { IMPORT_ACCEPT, importFiles } from "@/lib/import-file";
 import type { ImportResult } from "@/lib/import-rows";
-import { importPdf } from "@/lib/pdf";
 import { setQuery, useSearch } from "@/lib/router";
 import { matchesWords } from "@/lib/search";
 import { isResponsible, officersOf, UNASSIGNED } from "@/lib/officers";
-import { pageSections } from "@/lib/paging";
 import { setPriority, usePriorityRows } from "@/lib/priority-data";
 import {
   applyOp,
@@ -141,8 +142,8 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   );
   const readOnly = !editable || access === "view";
   const [comments, setComments] = useState<Comment[]>([]);
-  /** The row whose conversation is open. */
-  const [commentsFor, setCommentsFor] = useState<string | null>(null);
+  // Private cell comments are the PMU login's own; documents are changed only while it is editing.
+  const extras = useCellExtras(pmu, week?.weekOf ?? null, { canNote: editable, canUpload: !readOnly });
 
   const weekRef = useRef(week);
   weekRef.current = week;
@@ -184,20 +185,13 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
       void loadWeek(asked);
       return;
     }
-    const cell = params.get("comments");
     setQuery("row", null);
-    setQuery("comments", null);
     showAll();
     setTimeout(() => flash(wanted, true), 400);
-    if (cell) {
-      // The comment may be newer than the ones already loaded.
-      api<{ comments: Comment[] }>(`/api/pmus/${pmu}/weeks/${week.weekOf}/comments`)
-        .then(({ comments: notes }) => {
-          setComments(notes);
-          setCommentsFor(wanted);
-        })
-        .catch(fail);
-    }
+    // The row may have been asked for because of a comment newer than the ones already loaded.
+    api<{ comments: Comment[] }>(`/api/pmus/${pmu}/weeks/${week.weekOf}/comments`)
+      .then(({ comments: notes }) => setComments(notes))
+      .catch(fail);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, week]);
 
@@ -328,13 +322,14 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   // ---------- Comments ----------
 
   const commentActions: CommentActions = {
-    me: user.id,
-    onAdd: async (rowId, body) => {
+    canWrite: !user.pmu,
+    onSave: async (rowId, body) => {
       const weekOf = weekRef.current?.weekOf;
       if (!weekOf) return false;
       try {
-        const { comment } = await api<{ comment: Comment }>(`/api/pmus/${pmu}/weeks/${weekOf}/comments`, "POST", { rowId, body });
-        setComments((list) => [...list, comment]);
+        const { comments: saved } = await api<{ comments: Comment[] }>(`/api/pmus/${pmu}/weeks/${weekOf}/comments/${rowId}`, "PUT", { body });
+        if (weekRef.current?.weekOf === weekOf) setComments((list) => [...list.filter((c) => c.rowId !== rowId), ...saved]);
+        show(body ? "Comment saved" : "Comment deleted");
         return true;
       } catch (err) {
         fail(err);
@@ -346,7 +341,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
         const { comments: saved } = await api<{ comments: Comment[] }>(`/api/pmus/${pmu}/comments`, "PATCH", { ids, resolved });
         const byId = new Map(saved.map((c) => [c.id, c]));
         setComments((list) => list.map((c) => byId.get(c.id) ?? c));
-        show(resolved ? "Comments resolved" : "Comments reopened");
+        show(resolved ? "Comment resolved" : "Comment reopened");
       } catch (err) {
         fail(err);
       }
@@ -361,14 +356,27 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     },
   };
   const notes = useMemo(() => indexComments(comments), [comments]);
-  // Every login reads and writes comments in a column on the right of the sheet. It is left off paper, where the
-  // sheet keeps its own columns.
+  // The super admin's comments have a column on the right of the sheet. It is left off paper, where the sheet
+  // keeps its own columns.
   const printing = usePrinting();
-  const commentColumn = printing
-    ? undefined
-    : (rowId: string, compact: boolean) => (
-        <CommentPreview comments={comments.filter((c) => c.rowId === rowId)} compact={compact} serial={serial.get(rowId) ?? null} onOpen={() => setCommentsFor(rowId)} />
-      );
+  const commentBox = (rowId: string, compact: boolean) => {
+    const rowComments = comments.filter((c) => c.rowId === rowId);
+    // A PMU only reads, so a row without a comment has nothing to show.
+    if (user.pmu && rowComments.length === 0) return null;
+    return (
+      <CommentCell
+        // Its own box for each week, so text being typed never moves to another week's row.
+        key={`${week?.weekOf}:${rowId}`}
+        rowId={rowId}
+        comments={rowComments}
+        actions={commentActions}
+        compact={compact}
+        serial={serial.get(rowId) ?? null}
+        onOpenRow={() => setEditing({ kind: "row", rowId })}
+      />
+    );
+  };
+  const commentColumn = printing ? undefined : commentBox;
   const openComments = comments.filter((c) => !c.resolvedAt && findRow(week?.sections ?? [], c.rowId)).length;
 
   const switchAccess = (value: "edit" | "view") => {
@@ -443,19 +451,6 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   }, [week, query, filter, officer, filtered, notes, marked]);
   // The admin's stars are buttons; a PMU just sees which of its tasks have one.
   const star = canStar ? { marked, toggle: toggleStar } : marked.size > 0 ? { marked } : undefined;
-  const paging = usePaging(
-    visible.reduce((n, s) => n + s.rows.length, 0),
-    { storageKey: "sheet", resetKey: [week?.weekOf, filter, query, officer].join("|") }
-  );
-  const paged = useMemo(() => (printing ? visible : pageSections(visible, paging.start, paging.size)), [printing, visible, paging.start, paging.size]);
-  // A row that was just added, moved or asked for may be on another page.
-  useEffect(() => {
-    if (!flashId) return;
-    const index = visible.flatMap((s) => s.rows).findIndex((row) => row.id === flashId);
-    if (index >= 0) paging.setPage(Math.floor(index / paging.size) + 1);
-    // Only when a row is pointed out, so that turning the page afterwards isn't undone.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flashId]);
   // Taken from the whole sheet, so a group keeps its colour while the rows are filtered.
   const tones = useMemo(() => groupTones(week?.sections ?? []), [week]);
   const visibleCount = visible.reduce((n, s) => n + s.rows.length, 0);
@@ -631,7 +626,7 @@ ${update.status}`;
 
   const deleteWeek = async () => {
     if (!week) return;
-    if (!window.confirm(`Delete the whole sheet for ${weekRange(week.weekOf)}? This can't be undone.`)) return;
+    if (!window.confirm(`Delete the whole sheet for ${weekRange(week.weekOf)}, with its comments and documents? This can't be undone.`)) return;
     try {
       await api(`/api/pmus/${pmu}/weeks/${week.weekOf}`, "DELETE");
       const rest = (weeks ?? []).filter((w) => w !== week.weekOf);
@@ -774,7 +769,7 @@ ${update.status}`;
               onChange={switchAccess}
               options={[
                 { value: "edit", label: <><PencilLine className="h-4 w-4" aria-hidden /> Edit</>, title: "Edit the sheet" },
-                { value: "view", label: <><Eye className="h-4 w-4" aria-hidden /> View</>, title: "Read the sheet without changing it. Comments still work." },
+                { value: "view", label: <><Eye className="h-4 w-4" aria-hidden /> View</>, title: "Read the sheet without changing it. Your own cell comments still work." },
               ]}
             />
           ) : (
@@ -816,7 +811,7 @@ ${update.status}`;
                     </MenuItem>
                     <div className="my-1 h-px bg-line" />
                     <MenuItem icon={<FileUp />} onClick={() => (close(), setEditing({ kind: "import" }))}>
-                      Import Excel or PDF
+                      Import a file
                     </MenuItem>
                   </>
                 )}
@@ -850,14 +845,14 @@ ${update.status}`;
         <Empty title={`No sheet for ${info.name} yet`}>
           {readOnly ? (
             <p>
-              {editable ? "Switch to Edit to import an Excel or PDF file, or start a week." : `The ${info.name} team hasn't added a sheet yet.`}
+              {editable ? "Switch to Edit to import a file, or start a week." : `The ${info.name} team hasn't added a sheet yet.`}
             </p>
           ) : (
           <>
-          <p>Bring in last week’s Excel or PDF file, or start an empty sheet for this week.</p>
+          <p>Bring in last week’s sheet from a file, or start an empty one for this week.</p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <button type="button" className={btn.primary} onClick={() => setEditing({ kind: "import" })}>
-              <FileUp className="h-4 w-4" aria-hidden /> Import Excel or PDF
+              <FileUp className="h-4 w-4" aria-hidden /> Import a file
             </button>
             <button type="button" className={btn.secondary} onClick={() => setEditing({ kind: "newWeek" })}>
               <CalendarPlus className="h-4 w-4" aria-hidden /> Start an empty week
@@ -1000,7 +995,7 @@ ${update.status}`;
                 <SheetTable
                   zoom={narrow ? zoom : undefined}
                   layout={layout}
-                  sections={paged}
+                  sections={visible}
                   tones={tones}
                   star={star}
                   serial={serial}
@@ -1009,6 +1004,7 @@ ${update.status}`;
                   spotlight={spotlight}
                   readOnly={readOnly}
                   commentColumn={commentColumn}
+                  extras={printing ? undefined : extras}
                   onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell })}
                   onEditCell={(rowId, patch) => dispatch({ type: "updateRow", rowId, patch })}
                   onOpenSection={(sectionId) => setEditing({ kind: "section", sectionId })}
@@ -1018,7 +1014,7 @@ ${update.status}`;
               <div className={`screen-cards ${mode === "cards" ? "" : "hidden"}`}>
                 <SheetCards
                   layout={layout}
-                  sections={paged}
+                  sections={visible}
                   tones={tones}
                   star={star}
                   serial={serial}
@@ -1027,12 +1023,12 @@ ${update.status}`;
                   spotlight={spotlight}
                   readOnly={readOnly}
                   commentColumn={commentColumn}
+                  extras={printing ? undefined : extras}
                   onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell })}
                   onOpenSection={(sectionId) => setEditing({ kind: "section", sectionId })}
                   onAddRow={(sectionId) => startNewRow(sectionId)}
                 />
               </div>
-              <Pagination paging={paging} />
             </div>
           )}
         </>
@@ -1068,6 +1064,8 @@ ${update.status}`;
           sectionName={editingRow.section.component}
           serial={serial.get(editingRow.row.id) ?? null}
           focusCell={editing.cell}
+          comment={commentBox(editingRow.row.id, false)}
+          extras={extras}
           onEdit={editable ? () => setEditing({ kind: "row", rowId: editingRow.row.id, edit: true }) : undefined}
           onClose={() => setEditing(null)}
         />
@@ -1087,6 +1085,9 @@ ${update.status}`;
             first: week.sections[0].rows[0]?.id === editingRow.row.id,
             last: week.sections.at(-1)?.rows.at(-1)?.id === editingRow.row.id,
           }}
+          comment={commentBox(editingRow.row.id, false)}
+          // Documents can be changed here too when the editor was opened from the View mode.
+          extras={{ ...extras, canUpload: editable }}
           onSave={(fields, sectionId) => saveRow(editingRow.row.id, fields, sectionId)}
           onAction={(action) => rowAction(editingRow.row.id, action)}
           onClose={() => setEditing(null)}
@@ -1145,20 +1146,10 @@ ${update.status}`;
         />
       )}
 
+      {week && <CellPopup extras={extras} layout={layout} serial={serial} />}
+
       {week && editing?.kind === "addNote" && (
         <AddToSheet pmu={pmu} weekOf={week.weekOf} layout={layout} onApply={applyNote} onClose={() => setEditing(null)} />
-      )}
-
-      {week && commentsFor && findRow(week.sections, commentsFor) && (
-        <CommentPanel
-          rowId={commentsFor}
-          title={`Comments on row ${serial.get(commentsFor) ?? ""}`}
-          subtitle={findRow(week.sections, commentsFor)!.section.component}
-          comments={comments.filter((c) => c.rowId === commentsFor)}
-          layout={layout}
-          actions={commentActions}
-          onClose={() => setCommentsFor(null)}
-        />
       )}
 
       {editing?.kind === "newWeek" && (
@@ -1283,18 +1274,20 @@ function ImportSheet({
   const [weekOf, setWeekOf] = useState(() => uploadWeek(existing, todayISO()));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  /** How far the reading has got, which for a picture takes a while. */
+  const [progress, setProgress] = useState("");
   const taken = existing.includes(weekOf);
-  const isPdf = (name: string) => /\.pdf$/i.test(name);
 
-  const read = async (file: File | undefined) => {
-    if (!file) return;
+  const read = async (files: File[]) => {
+    if (files.length === 0) return;
     setError("");
     setResult(null);
+    setProgress("Reading…");
     setBusy(true);
     try {
-      const parsed = await (isPdf(file.name) ? importPdf : importWorkbook)(await file.arrayBuffer(), layout);
+      const parsed = await importFiles(files, layout, setProgress);
       if (parsed.rowCount === 0) throw new Error("No rows were found under the header.");
-      setResult({ ...parsed, fileName: file.name });
+      setResult({ ...parsed, fileName: files.length > 1 ? `${files.length} pictures` : files[0].name });
     } catch (err) {
       setError(err instanceof Error ? err.message : "That file couldn't be read.");
     } finally {
@@ -1305,7 +1298,7 @@ function ImportSheet({
   return (
     <Sheet
       title="Import a sheet"
-      subtitle={`Brings a ${PMUS[pmu].name} sheet (Excel or PDF) in as a week, keeping its groups, colours and bold text.`}
+      subtitle={`Brings a ${PMUS[pmu].name} sheet in as a week, from Excel, CSV, PDF, Word or a picture of it.`}
       onClose={onClose}
       footer={
         <div className="flex gap-2">
@@ -1315,7 +1308,7 @@ function ImportSheet({
             disabled={!result || busy || !weekOf}
             onClick={async () => {
               if (!result) return;
-              if (taken && !window.confirm(`Replace the existing sheet for ${weekRange(weekOf)} with this file? Comments and stars on that sheet will be removed.`)) return;
+              if (taken && !window.confirm(`Replace the existing sheet for ${weekRange(weekOf)} with this file? Comments, documents and stars on that sheet will be removed.`)) return;
               setBusy(true);
               if (!(await onImport({ weekOf, sections: result.sections, replace: taken }))) setBusy(false);
             }}
@@ -1331,9 +1324,21 @@ function ImportSheet({
       <div className="space-y-5">
         <label className="flex min-h-32 cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-line-strong bg-raised/50 p-5 text-center transition-colors hover:border-accent hover:bg-accent-soft">
           <FileUp className="h-7 w-7 text-muted" aria-hidden />
-          <span className="text-sm font-semibold">{result ? result.fileName : "Choose an Excel or PDF file"}</span>
-          <span className="text-xs text-muted">{busy ? "Reading…" : ".xlsx or .pdf · a PDF must be saved from Excel or Word, not scanned"}</span>
-          <input type="file" accept=".xlsx,.pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/pdf" className="sr-only" onChange={(event) => read(event.target.files?.[0])} />
+          <span className="text-sm font-semibold">{result ? result.fileName : "Choose a file"}</span>
+          <span className="text-xs text-muted" role="status">
+            {busy && !result ? progress : "Excel, CSV, PDF, Word, or pictures and scans of the pages"}
+          </span>
+          <input
+            type="file"
+            accept={IMPORT_ACCEPT}
+            multiple
+            disabled={busy}
+            className="sr-only"
+            onChange={(event) => {
+              void read([...(event.target.files ?? [])]);
+              event.target.value = "";
+            }}
+          />
         </label>
         {error && <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
         {result && (
@@ -1343,7 +1348,7 @@ function ImportSheet({
                 {warning}
               </p>
             ))}
-            {isPdf(result.fileName) && (
+            {/\.pdf$/i.test(result.fileName) && (
               <p className="text-sm text-muted">A PDF stores only how the page looks, so check the sheet once after importing.</p>
             )}
             <div className={`${card} p-4`}>

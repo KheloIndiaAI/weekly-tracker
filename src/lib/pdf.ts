@@ -1,11 +1,14 @@
-// Reads a PMU sheet saved or printed as a PDF. The file stays on this device.
-import type { PDFPageProxy } from "pdfjs-dist";
+// Reads a PMU sheet saved, printed or scanned as a PDF. The file stays on this device.
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import { buildSections, type ImportResult } from "./import-rows";
+import { PICTURE_WIDTH, readPictures, type Picture, type Progress } from "./ocr";
 import { readTable, type PageContent } from "./pdf-table";
 import type { Section } from "./sheet";
 import type { Layout } from "./users";
 
 const MAX_PAGES = 60;
+/** Reading a scanned page takes several seconds. */
+const MAX_SCANNED_PAGES = 20;
 
 type Pdfjs = typeof import("pdfjs-dist");
 type Matrix = [number, number, number, number, number, number];
@@ -285,15 +288,47 @@ function joinSameNames(sections: Section[]): Section[] {
   return [...byName.values()];
 }
 
-async function readPages(file: ArrayBuffer): Promise<PageContent[]> {
+const hasText = (page: PageContent) => page.glyphs.some((g) => g.ch.trim());
+
+/** A page drawn as a picture, to be read like a photo. */
+const pagePicture = (pdf: PDFDocumentProxy, number: number) => async (): Promise<Picture> => {
+  const page = await pdf.getPage(number);
+  const { width } = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: PICTURE_WIDTH / width });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(viewport.width);
+  canvas.height = Math.round(viewport.height);
+  await page.render({ canvas, viewport }).promise;
+  return { image: canvas, pageWidth: width };
+};
+
+async function readPages(file: ArrayBuffer, onProgress?: Progress): Promise<PageContent[]> {
   const pdfjs = await loadPdfjs();
   // The library takes the bytes it is given, so it gets its own copy.
-  const task = pdfjs.getDocument({ data: new Uint8Array(file.slice(0)), disableFontFace: true, fontExtraProperties: true, verbosity: 0 });
+  const task = pdfjs.getDocument({
+    data: new Uint8Array(file.slice(0)),
+    disableFontFace: true,
+    fontExtraProperties: true,
+    verbosity: 0,
+    // Decoders for the pictures inside scanned PDFs, served by this app.
+    wasmUrl: typeof window === "undefined" ? undefined : "/vendor/pdfjs/",
+  });
   try {
-    const document = await task.promise;
-    if (document.numPages > MAX_PAGES) throw new Error(`That PDF has ${document.numPages} pages. Upload one week's sheet at a time.`);
+    const pdf = await task.promise;
+    if (pdf.numPages > MAX_PAGES) throw new Error(`That PDF has ${pdf.numPages} pages. Upload one week's sheet at a time.`);
     const pages: PageContent[] = [];
-    for (let n = 1; n <= document.numPages; n++) pages.push(await readPage(await document.getPage(n), pdfjs.OPS));
+    for (let n = 1; n <= pdf.numPages; n++) pages.push(await readPage(await pdf.getPage(n), pdfjs.OPS));
+
+    // Pages with nothing to copy are scans. They can only be read where there is a screen to draw them on.
+    const scans = pages.flatMap((page, i) => (hasText(page) ? [] : [i]));
+    if (scans.length && typeof window !== "undefined") {
+      if (scans.length > MAX_SCANNED_PAGES) throw new Error(`That PDF has ${scans.length} scanned pages. Upload one week's sheet at a time.`);
+      const read = await readPictures(
+        scans.map((i) => pagePicture(pdf, i + 1)),
+        onProgress
+      );
+      scans.forEach((i, k) => (pages[i] = read[k]));
+    }
     return pages;
   } catch (err) {
     if ((err as Error).name === "PasswordException") throw new Error("That PDF is locked with a password. Save a copy without one.");
@@ -304,17 +339,23 @@ async function readPages(file: ArrayBuffer): Promise<PageContent[]> {
   }
 }
 
-export async function importPdf(file: ArrayBuffer, layout: Layout): Promise<ImportResult> {
-  const pages = await readPages(file);
-  if (!pages.some((page) => page.glyphs.some((g) => g.ch.trim()))) {
-    throw new Error("That PDF has no text to read, only pictures. Save it from Excel or Word instead of scanning it.");
-  }
+/** The sheet in pages of characters and borders, from a PDF or from pictures. */
+export function sheetFromPages(pages: PageContent[], layout: Layout): ImportResult {
   const table = readTable(pages, layout);
   if (!table) {
     throw new Error(
-      "Couldn't find the table. The PDF needs cell borders and a header row with columns such as Component, Task or Description, and Status."
+      "Couldn't find the table. It needs cell borders and a header row with columns such as Component, Task or Description, and Status."
     );
   }
   const { sections, rowCount } = buildSections(table.rows, layout);
-  return { sections: table.hadPriorities ? joinSameNames(sections) : sections, rowCount, weekOf: table.weekOf, warnings: table.warnings };
+  const warnings = pages.some((page) => page.scanned)
+    ? ["This was read from a picture, so check every cell for wrong or missing letters before importing.", ...table.warnings]
+    : table.warnings;
+  return { sections: table.hadPriorities ? joinSameNames(sections) : sections, rowCount, weekOf: table.weekOf, warnings };
+}
+
+export async function importPdf(file: ArrayBuffer, layout: Layout, onProgress?: Progress): Promise<ImportResult> {
+  const pages = await readPages(file, onProgress);
+  if (!pages.some(hasText)) throw new Error("No text could be read from that PDF. If it is a scan, try a clearer one.");
+  return sheetFromPages(pages, layout);
 }

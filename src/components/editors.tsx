@@ -29,7 +29,9 @@ import {
   type Section,
 } from "@/lib/sheet";
 import type { Layout } from "@/lib/users";
+import { CellExtrasInline } from "./cell-extras";
 import { btn, field, label, Sheet } from "./ui";
+import type { CellExtras } from "./use-cell-extras";
 
 export type RowAction = "up" | "down" | "insertBelow" | "duplicate" | "delete";
 
@@ -65,6 +67,7 @@ function CellField({
   onFill,
   onBold,
   hint,
+  footer,
   children,
 }: {
   title: string;
@@ -72,6 +75,8 @@ function CellField({
   onFill?: (value: Highlight) => void;
   onBold?: () => void;
   hint?: ReactNode;
+  /** The cell's comment and documents. */
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const [picking, setPicking] = useState(false);
@@ -124,6 +129,7 @@ function CellField({
       )}
       {children}
       {hint && <span className="mt-1 block text-xs text-muted">{hint}</span>}
+      {footer}
     </div>
   );
 }
@@ -176,6 +182,8 @@ export function RowEditor({
   sectionId: initialSection,
   suggestions,
   position,
+  comment,
+  extras,
   onSave,
   onAction,
   onClose,
@@ -188,6 +196,10 @@ export function RowEditor({
   suggestions: { people: string[]; components: string[] };
   /** S.No. and whether the row can move up or down. */
   position: { serial: number | null; first: boolean; last: boolean };
+  /** The row's box from the Comments column. */
+  comment?: ReactNode;
+  /** Comments and documents on the row's cells. Left out for a row not saved yet. */
+  extras?: CellExtras;
   onSave: (fields: RowFields, sectionId: string) => void;
   onAction: (action: RowAction) => void;
   onClose: () => void;
@@ -233,8 +245,9 @@ export function RowEditor({
   };
   const confirmLeave = () => !changed || window.confirm("Discard your changes to this task?");
   const sectionName = SECTION_NAME[layout];
+  const cellExtras = (cell: FillCell) => extras && <CellExtrasInline rowId={row.id} cell={cell} extras={extras} />;
 
-  const tool = "inline-flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-lg px-2 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-ink disabled:opacity-35";
+  const tool ="inline-flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-lg px-2 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-ink disabled:opacity-35";
 
   return (
     <Sheet
@@ -326,7 +339,7 @@ export function RowEditor({
           </label>
 
           {has("component") && (
-            <CellField title="Component" {...fillProps("component")}>
+            <CellField title="Component" {...fillProps("component")} footer={cellExtras("component")}>
               <input
                 className={field}
                 list="component-options"
@@ -345,7 +358,7 @@ export function RowEditor({
           )}
         </div>
 
-        <CellField title={tracker ? "Immediate action / task" : "Description"} {...fillProps("task")} {...boldProps("task")}>
+        <CellField title={tracker ? "Immediate action / task" : "Description"} {...fillProps("task")} {...boldProps("task")} footer={cellExtras("task")}>
           <textarea
             ref={(el) => {
               refs.current.task = el;
@@ -360,7 +373,7 @@ export function RowEditor({
         </CellField>
 
         {tracker && (
-          <CellField title="Responsibility (officer / team)" {...fillProps("responsibility")}>
+          <CellField title="Responsibility (officer / team)" {...fillProps("responsibility")} footer={cellExtras("responsibility")}>
             <input
               className={field}
               list="people-options"
@@ -377,7 +390,7 @@ export function RowEditor({
         )}
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <CellField title={tracker ? "Status" : "Status (as on date)"} {...fillProps("status")} {...boldProps("status")}>
+          <CellField title={tracker ? "Status" : "Status (as on date)"} {...fillProps("status")} {...boldProps("status")} footer={cellExtras("status")}>
             <textarea
               ref={(el) => {
                 refs.current.status = el;
@@ -390,7 +403,7 @@ export function RowEditor({
             />
           </CellField>
 
-          <CellField title={tracker ? "Next steps" : "Next step"} {...fillProps("nextSteps")} {...boldProps("nextSteps")}>
+          <CellField title={tracker ? "Next steps" : "Next step"} {...fillProps("nextSteps")} {...boldProps("nextSteps")} footer={cellExtras("nextSteps")}>
             <textarea
               ref={(el) => {
                 refs.current.nextSteps = el;
@@ -402,6 +415,13 @@ export function RowEditor({
             />
           </CellField>
         </div>
+
+        {comment && (
+          <div>
+            <span className={label}>Comments</span>
+            <div className="rounded-lg border border-line p-2">{comment}</div>
+          </div>
+        )}
 
         <details className="group rounded-xl border border-line">
           <summary className="flex min-h-11 list-none items-center gap-2 px-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">

@@ -1,5 +1,6 @@
 import type ExcelJS from "exceljs";
 import { dateInTitle, dateToISO, parseLooseDate, weekRange } from "./dates";
+import type { ViewBlock, ViewCell } from "./document-view";
 import { buildSections, clean, hueName, matchHeader, type Column, type ImportResult, type SourceRow } from "./import-rows";
 import { fromRuns, toRuns } from "./richtext";
 import {
@@ -194,6 +195,53 @@ export async function importWorkbook(file: ArrayBuffer, layout: Layout): Promise
 
   return { ...buildSections(rows, layout), weekOf };
 }
+// ---------- Reading on screen ----------
+
+const MAX_VIEW_ROWS = 3000;
+const MAX_VIEW_COLUMNS = 60;
+
+/** Every sheet of a workbook as a table, with its merged cells, colours and bold text. */
+export async function viewWorkbook(file: ArrayBuffer): Promise<ViewBlock[]> {
+  const Excel = await loadExcel();
+  const workbook = new Excel.Workbook();
+  await workbook.xlsx.load(file);
+  const theme = themeColors(workbook);
+
+  return workbook.worksheets.map((sheet) => {
+    const columns = Math.min(sheet.columnCount, MAX_VIEW_COLUMNS);
+    const rows: ViewCell[][] = [];
+    /** The shown cell for each merged range, by its first cell's address. */
+    const merged = new Map<string, { cell: ViewCell; row: number; column: number }>();
+    for (let r = 1; r <= Math.min(sheet.rowCount, MAX_VIEW_ROWS); r++) {
+      const row: ViewCell[] = [];
+      for (let c = 1; c <= columns; c++) {
+        const source = sheet.getRow(r).getCell(c);
+        const master = source.isMerged ? merged.get(source.master.address) : undefined;
+        if (master) {
+          // The range's size is how far its cells reach from the first one.
+          master.cell.colSpan = Math.max(master.cell.colSpan, c - master.column + 1);
+          master.cell.rowSpan = Math.max(master.cell.rowSpan, r - master.row + 1);
+          continue;
+        }
+        const bold = Boolean(source.font?.bold);
+        const hex = colorOf(source.font?.color, theme);
+        const hue = hex ? hueName(hex) : "none";
+        const tone = hue === "red" || hue === "blue" ? hue : null;
+        const cell: ViewCell = {
+          paragraphs: [toRuns(cellText(source.value, bold)).map((run) => ({ text: run.text, bold: bold || run.bold, tone }))],
+          fill: fillOf(source, theme),
+          colSpan: 1,
+          rowSpan: 1,
+        };
+        if (source.isMerged) merged.set(source.master.address, { cell, row: r, column: c });
+        row.push(cell);
+      }
+      rows.push(row);
+    }
+    return { kind: "table", heading: sheet.name, rows };
+  });
+}
+
 // ---------- Export ----------
 
 const thin = { style: "thin" as const, color: { argb: "FF7F7F7F" } };

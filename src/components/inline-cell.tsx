@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Bold, Maximize2 } from "lucide-react";
+import { Bold, Maximize2, MessageSquarePlus, Paperclip } from "lucide-react";
 import type { FillCell, Row, RowFields } from "@/lib/sheet";
 import { toggleBold } from "./editors";
+import type { CellExtras, PopupKind } from "./use-cell-extras";
 
 type TextKey = FillCell;
 const LONG: FillCell[] = ["task", "status", "nextSteps"];
@@ -16,6 +17,7 @@ export function InlineCell({
   onSave,
   onCancel,
   onOpenRow,
+  extras,
 }: {
   row: Row;
   cell: FillCell;
@@ -23,6 +25,8 @@ export function InlineCell({
   onCancel: () => void;
   /** Opens the full row. */
   onOpenRow: () => void;
+  /** For the cell's comment and documents. */
+  extras?: CellExtras;
 }) {
   const finished = useRef(false);
   const finish = (patch: Partial<RowFields> | null) => {
@@ -32,7 +36,7 @@ export function InlineCell({
     else onCancel();
   };
 
-  return <TextCell row={row} cell={cell} finish={finish} onOpenRow={onOpenRow} />;
+  return <TextCell row={row} cell={cell} finish={finish} onOpenRow={onOpenRow} extras={extras} />;
 }
 
 function TextCell({
@@ -40,11 +44,13 @@ function TextCell({
   cell,
   finish,
   onOpenRow,
+  extras,
 }: {
   row: Row;
   cell: TextKey;
   finish: (patch: Partial<RowFields> | null) => void;
   onOpenRow: () => void;
+  extras?: CellExtras;
 }) {
   const original = row[cell];
   const [value, setValue] = useState(original);
@@ -92,6 +98,12 @@ function TextCell({
   // Buttons below keep the focus in the box, so pressing them does not count as clicking away.
   const keep = (event: React.MouseEvent) => event.preventDefault();
   const tool = "inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted hover:bg-raised hover:text-ink";
+  /** Saves the cell, then opens its comment or documents beside it. */
+  const openExtra = (kind: PopupKind) => (event: React.MouseEvent<HTMLButtonElement>) => {
+    const anchor = (event.currentTarget.closest("td") ?? event.currentTarget).getBoundingClientRect();
+    commit();
+    extras?.open(row.id, cell, kind, anchor);
+  };
 
   return (
     <div className="-mx-1">
@@ -125,6 +137,16 @@ function TextCell({
         >
           <Maximize2 className="h-3.5 w-3.5" aria-hidden /> Row
         </button>
+        {extras?.canNote && (
+          <button type="button" className={tool} onMouseDown={keep} onClick={openExtra("note")} title="Comment on this cell" aria-label="Comment on this cell">
+            <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        )}
+        {extras?.canUpload && (
+          <button type="button" className={tool} onMouseDown={keep} onClick={openExtra("documents")} title="Documents on this cell" aria-label="Documents on this cell">
+            <Paperclip className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        )}
         <span className="ml-auto hidden text-[11px] text-muted lg:inline">{long ? "Ctrl+Enter saves · Esc cancels" : "Enter saves · Esc cancels"}</span>
       </div>
     </div>

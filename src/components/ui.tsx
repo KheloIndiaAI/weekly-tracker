@@ -1,9 +1,25 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { PMUS, type PmuId } from "@/lib/users";
 
 const base =
   "inline-flex items-center justify-center gap-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 min-h-10 px-3.5 select-none";
+/** The tick that saves what has been typed in a comment box. */
+export function SaveTick({ onSave }: { onSave: () => void }) {
+  return (
+    <button
+      type="button"
+      className="inline-flex min-h-8 items-center gap-1 rounded-md bg-accent px-2.5 text-xs font-semibold text-on-accent shadow-sm hover:bg-accent-hover"
+      title="Save (Ctrl + Enter)"
+      // The text box keeps the focus, so leaving it doesn't save and close it before the click lands.
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onSave}
+    >
+      <Check className="h-4 w-4" aria-hidden /> Save
+    </button>
+  );
+}
+
 export const btn = {
   primary: `${base} bg-accent text-on-accent hover:bg-accent-hover shadow-sm`,
   secondary: `${base} border border-line bg-surface text-ink hover:bg-raised`,

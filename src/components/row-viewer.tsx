@@ -1,11 +1,13 @@
 // A row opened to read: every cell as it is in the sheet.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Pencil } from "lucide-react";
-import { commentCells, targetLabel } from "@/lib/comments";
+import { cellLabel, contentCells } from "@/lib/cells";
 import type { FillCell, Row } from "@/lib/sheet";
 import type { Layout } from "@/lib/users";
+import { CellExtrasInline } from "./cell-extras";
 import { RichText } from "./sheet-views";
 import { btn, label, Sheet } from "./ui";
+import type { CellExtras } from "./use-cell-extras";
 
 function fillOf(row: Row, key: FillCell): string {
   const fill = row.fills[key] ?? (row.highlight !== "none" ? row.highlight : null);
@@ -18,6 +20,8 @@ export function RowViewer({
   sectionName,
   serial,
   focusCell,
+  comment,
+  extras,
   onEdit,
   onClose,
 }: {
@@ -27,6 +31,9 @@ export function RowViewer({
   serial: number | null;
   /** The cell that was tapped, scrolled into view. */
   focusCell: FillCell | null | undefined;
+  /** The row's box from the Comments column. */
+  comment: ReactNode;
+  extras: CellExtras;
   /** Set when this login may edit; opens the editor for this row. */
   onEdit?: () => void;
   onClose: () => void;
@@ -44,7 +51,7 @@ export function RowViewer({
   const SHORT: FillCell[] = tracker ? ["responsibility"] : [];
   const PAIR: FillCell[] = ["status", "nextSteps"];
   const groups: FillCell[][] = [];
-  for (const key of commentCells(layout)) {
+  for (const key of contentCells(layout)) {
     const kind = SHORT.includes(key) ? "short" : PAIR.includes(key) ? "pair" : "full";
     const last = groups.at(-1);
     const lastKind = last && (SHORT.includes(last[0]) ? "short" : PAIR.includes(last[0]) ? "pair" : "full");
@@ -76,7 +83,7 @@ export function RowViewer({
           <div key={i} className={group.length > 1 ? `grid gap-3 ${group.length > 2 ? "grid-cols-2 sm:grid-cols-3" : "sm:grid-cols-2"}` : ""}>
             {group.map((key) => (
               <section key={key} data-cell={key} className="min-w-0 scroll-mt-4">
-                <h3 className={`${label} break-words leading-snug`}>{targetLabel(layout, key)}</h3>
+                <h3 className={`${label} break-words leading-snug`}>{cellLabel(layout, key)}</h3>
                 <div className={`min-h-9 whitespace-pre-wrap break-words rounded-lg px-3 py-1.5 text-sm leading-relaxed ${fillOf(row, key)}`}>
                   {row[key] ? (
                     <RichText text={row[key]} className={key === "task" && row.text !== "normal" ? `tx-${row.text}` : ""} />
@@ -84,10 +91,17 @@ export function RowViewer({
                     <span className="text-muted">—</span>
                   )}
                 </div>
+                <CellExtrasInline rowId={row.id} cell={key} extras={extras} />
               </section>
             ))}
           </div>
         ))}
+        {comment && (
+          <section>
+            <h3 className={label}>Comments</h3>
+            <div className="rounded-lg border border-line p-2">{comment}</div>
+          </section>
+        )}
       </div>
     </Sheet>
   );

@@ -5,6 +5,7 @@ import { navigate, usePath } from "./lib/router";
 import { canAccess, homePath, isPmuId, PMUS, type User } from "./lib/users";
 import { LoginPage } from "./pages/login";
 import { AdminArea } from "./pages/admin";
+import { DocumentViewPage } from "./pages/document-view";
 import { PmuAdminView, PmuTabs } from "./pages/pmu-admin-view";
 import { TrackerPage } from "./pages/tracker";
 
@@ -39,8 +40,10 @@ export function App() {
   }, []);
 
   // Sends people to a page they may open.
-  const segment = path.split("/")[1] ?? "";
-  const onAdminView = path.split("/")[2] === "admin-view";
+  const [, segment = "", second = "", third = ""] = path.split("/");
+  const onAdminView = second === "admin-view";
+  /** A document opened in its own tab, at /view/:pmu/:documentId. */
+  const viewing = segment === "view" && isPmuId(second) && third ? { pmu: second, documentId: third } : null;
   const target =
     session.status === "out"
       ? path === "/login"
@@ -53,7 +56,7 @@ export function App() {
             ? session.user.pmu
               ? homePath(session.user)
               : null
-            : isPmuId(segment) && canAccess(session.user, segment)
+            : (isPmuId(segment) && canAccess(session.user, segment)) || (viewing && canAccess(session.user, viewing.pmu))
               ? null
               : homePath(session.user)
         : null;
@@ -74,6 +77,7 @@ export function App() {
     );
   }
   if (session.status === "out") return <LoginPage onSignedIn={signedIn} />;
+  if (viewing) return <DocumentViewPage {...viewing} />;
 
   return (
     <Shell user={session.user} path={path} onSignOut={signOut}>

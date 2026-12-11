@@ -6,7 +6,6 @@ import { searchSheets, type SearchHit } from "@/lib/search";
 import type { Entry } from "@/lib/tracking";
 import { PMUS } from "@/lib/users";
 import { openInSheet } from "./item-card";
-import { Pagination, usePaging } from "./pagination";
 import { btn, field, PmuBadge, Sheet } from "./ui";
 
 
@@ -29,7 +28,6 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
   }, []);
 
   const hits = useMemo(() => searchSheets(entries ?? [], query), [entries, query]);
-  const paging = usePaging(hits.length, { resetKey: query });
   const open = (hit: SearchHit) => {
     onClose();
     navigate(openInSheet(hit));
@@ -70,7 +68,7 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
         {message || `${hits.length} ${hits.length === 1 ? "row" : "rows"} found`}
       </p>
       <ul className="mt-2 divide-y divide-line">
-        {hits.slice(paging.start, paging.start + paging.size).map((hit) => (
+        {hits.map((hit) => (
           <li key={`${hit.pmu}:${hit.rowId}`}>
             <button type="button" onClick={() => open(hit)} className="flex w-full items-start gap-3 rounded-lg px-2 py-3 text-left hover:bg-raised/60">
               <PmuBadge pmu={hit.pmu} size="sm" />
@@ -85,7 +83,6 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
           </li>
         ))}
       </ul>
-      <Pagination paging={paging} noun="result" className="mt-3" />
     </Sheet>
   );
 }

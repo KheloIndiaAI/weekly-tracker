@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { exportWorkbook, importWorkbook } from "./excel";
+import { exportWorkbook, importWorkbook, viewWorkbook } from "./excel";
 import { blankRow, type Week } from "./sheet";
 
 const roundTrip = async (week: Week) => {
@@ -39,6 +39,25 @@ describe("Excel round trip", () => {
     expect(second.highlight).toBe("green");
     expect(third).toMatchObject({ text: "red", fills: { responsibility: "yellow" } });
     expect(Object.keys(first).sort()).toEqual(Object.keys(blankRow()).sort());
+  });
+
+  it("shows a workbook on screen with its merged cells and colours", async () => {
+    const blob = await exportWorkbook({
+      pmu: "nsdf",
+      weekOf: "2026-12-07",
+      createdAt: "",
+      updatedAt: "",
+      updatedBy: "",
+      sections: [{ id: "a", component: "Meetings", rows: [blankRow({ task: "Discussion", fills: { task: "orange" } })] }],
+    });
+    const [sheet] = await viewWorkbook(await blob.arrayBuffer());
+
+    expect(sheet.kind).toBe("table");
+    const cells = sheet.kind === "table" ? sheet.rows.flat() : [];
+    const textOf = (cell: (typeof cells)[number]) => cell.paragraphs.flat().map((run) => run.text).join("");
+    // The group's heading is one cell across the sheet.
+    expect(cells.find((cell) => textOf(cell) === "Meetings")?.colSpan).toBeGreaterThan(1);
+    expect(cells.find((cell) => textOf(cell) === "Discussion")?.fill).toBe("orange");
   });
 
   it("keeps the activity layout: group bands, row components, cell fills and bold phrases", async () => {

@@ -216,10 +216,98 @@ summary {
   background: var(--c-head-activity);
 }
 .sheet-table td {
-  padding: 6px 8px;
+  padding: 13px 10px;
+  line-height: 1.55;
   vertical-align: middle;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* A table cell's height is a least height, so even a one-line row has room to breathe. */
+.sheet-table td.cell {
+  height: 3.75rem;
+  /* The corner marker and the buttons of a cell are placed against it. */
+  position: relative;
+}
+/* A cell's corner marker for a comment, as in Excel, and its documents and buttons along the bottom. */
+.note-mark {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+}
+.note-mark::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  border-top: 11px solid var(--tx-red);
+  border-left: 11px solid transparent;
+}
+.cell-corner {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+.cell-tool,
+.doc-mark {
+  display: inline-flex;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.cell-tool {
+  width: 22px;
+  background: var(--c-surface);
+  color: var(--c-muted);
+  box-shadow: 0 0 0 1px var(--c-line);
+  opacity: 0;
+}
+.cell-tool:hover {
+  color: var(--c-ink);
+}
+td:hover .cell-tool,
+.cell-tool:focus-visible {
+  opacity: 1;
+}
+.doc-mark {
+  padding: 0 6px;
+  background: var(--c-accent-soft);
+  color: var(--c-accent-ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+/* Touch screens have no hover: their buttons are in the opened row instead. */
+@media (hover: none) {
+  .cell-tool {
+    display: none;
+  }
+}
+/* Room under the text for the buttons and the documents marker. */
+.sheet-table td.cell.has-marks {
+  padding-bottom: 28px;
+}
+@media (hover: none) {
+  /* No buttons are shown there, so only a cell with documents needs the room. */
+  .sheet-table td.cell.has-marks:not(:has(.doc-mark)) {
+    padding-bottom: 13px;
+  }
+}
+
+/* A phone's whole-sheet view keeps a little tighter, so more rows fit the screen. */
+.sheet-scroll.shrunk .sheet-table td {
+  padding-block: 9px;
+}
+.sheet-scroll.shrunk .sheet-table td.cell.has-marks:has(.doc-mark) {
+  padding-bottom: 28px;
 }
 .sheet-table.activity td.cell {
   vertical-align: top;
@@ -323,8 +411,15 @@ summary {
   }
 }
 .sheet-table td.comments-cell {
+  position: relative;
   vertical-align: top;
   cursor: auto;
+}
+/* An empty box takes the whole cell, so a click anywhere in it starts a comment. */
+.sheet-table td.comments-cell > .comment-blank {
+  position: absolute;
+  inset: 0;
+  height: 100%;
 }
 
 .flash {
@@ -496,6 +591,14 @@ dialog.sheet[open] {
     font-size: 8.5pt;
     width: 100% !important;
     min-width: 0 !important;
+  }
+  /* Paper keeps the sheet's own tighter rows. */
+  .sheet-table td {
+    padding: 6px 8px;
+    line-height: 1.45;
+  }
+  .sheet-table td.cell {
+    height: auto;
   }
   .sheet-table thead th,
   .sheet-table td.band {

@@ -40,6 +40,8 @@ export interface PageContent {
   across: Line[];
   down: Line[];
   fills: Fill[];
+  /** Set for a page read from a picture, whose borders sit a little differently on every page. */
+  scanned?: boolean;
 }
 
 interface Rule {
@@ -287,6 +289,22 @@ function unpin(rows: SourceRow[], pinned: SourceRow[]) {
   }
 }
 
+/**
+ * The columns as they lie on a page without a header of its own, or null when its borders are elsewhere. A
+ * scanned page may have been laid down a little to one side.
+ */
+function columnsOn(columns: HeaderColumn[], down: Rule[], scanned: boolean): HeaderColumn[] | null {
+  const lefts = columns.map((c) => c.x0);
+  const matches = (shift: number, tolerance: number) => lefts.every((x) => down.some((rule) => Math.abs(rule.at - x - shift) < tolerance));
+  if (matches(0, 3)) return columns;
+  if (!scanned) return null;
+  const shift = down
+    .map((rule) => rule.at - lefts[0])
+    .filter((by) => Math.abs(by) < 40 && matches(by, 6))
+    .sort((a, b) => Math.abs(a) - Math.abs(b))[0];
+  return shift === undefined ? null : columns.map((c) => ({ ...c, x0: c.x0 + shift, x1: c.x1 + shift }));
+}
+
 /** Reads the table across all pages, or returns null when no page has a header row. */
 export function readTable(pages: PageContent[], layout: Layout): TableRead | null {
   const rows: SourceRow[] = [];
@@ -308,13 +326,12 @@ export function readTable(pages: PageContent[], layout: Layout): TableRead | nul
     }
     if (!columns) return;
     // A later page without its own header must have its borders where the last one did.
-    const aligned = columns.every((c) => down.some((rule) => Math.abs(rule.at - c.x0) < 3));
-    if (!header && !aligned) {
+    const found: HeaderColumn[] | null = header ? columns : columnsOn(columns, down, Boolean(page.scanned));
+    if (!found) {
       if (page.glyphs.some((g) => g.ch.trim())) skipped.push(pageIndex + 1);
       return;
     }
 
-    const found: HeaderColumn[] = columns;
     const task = found.find((c) => c.key === "task")!;
     const edges = crossing(across, (task.x0 + task.x1) / 2).filter((y) => !header || y >= header.bottom - 1);
     let firstOnPage = true;
@@ -395,7 +412,7 @@ export function readTable(pages: PageContent[], layout: Layout): TableRead | nul
     .map(([, name]) => name);
   if (missing.length) {
     warnings.push(
-      `No ${missing.join(" or ")} column was found. If the PDF splits the table across pages sideways, save it again with all columns on one page.`
+      `No ${missing.join(" or ")} column was found. If the table is split across pages sideways, put all its columns on one page.`
     );
   }
   if (skipped.length) warnings.push(`Page ${skipped.join(", ")} has text outside the table that was not read.`);

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { FollowupSheet } from "@/components/followup-sheet";
-import { Pagination, usePaging } from "@/components/pagination";
 import { PriorityMark, StarButton } from "@/components/priority";
 import { useToast } from "@/components/toast";
 import { FollowupLabel, FollowupNote, ItemCard, openInSheet, STALE_DAYS, StateChip, UpdatedLabel } from "@/components/item-card";
@@ -82,8 +81,6 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
   }, [inSection, filter, order, today, starred]);
 
   const tracker = current ? PMUS[current.pmu].layout === "tracker" : false;
-  const paging = usePaging(rows.length, { storageKey: "sections", resetKey: [current?.key, filter, order].join("|") });
-  const pageRows = rows.slice(paging.start, paging.start + paging.size);
 
   return (
     <div className="space-y-4">
@@ -198,7 +195,7 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
           ) : (
             <div className="scroll-mt-20 space-y-3">
               <div className="grid grid-cols-1 gap-3 md:hidden">
-                {pageRows.map((item) => (
+                {rows.map((item) => (
                   <ItemCard
                     key={item.key}
                     item={item}
@@ -226,7 +223,7 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
                     </tr>
                   </thead>
                   <tbody>
-                    {pageRows.map((item) => (
+                    {rows.map((item) => (
                       <tr key={item.key} className="cursor-pointer border-t border-line align-top hover:bg-raised/50" onClick={() => openRow(item.key)}>
                         <td className="px-3 py-3 text-muted tabular-nums">
                           <span className="inline-flex items-center gap-1">
@@ -268,7 +265,6 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
                   </tbody>
                 </table>
               </div>
-              <Pagination paging={paging} />
             </div>
           )}
         </>

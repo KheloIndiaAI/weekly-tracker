@@ -8,17 +8,20 @@ export class ApiError extends Error {
   }
 }
 
+/** Sends `body` as JSON, or as it is when it is a form carrying a file. */
 export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   let res: Response;
+  const form = body instanceof FormData;
   try {
     res = await fetch(path, {
       method,
       credentials: "same-origin",
       headers: {
         ...(method === "GET" ? {} : { "X-WT": "1" }),
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        // A form sets its own type, with the boundary between its parts.
+        ...(body === undefined || form ? {} : { "Content-Type": "application/json" }),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : form ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiError("You seem to be offline. Check your connection and try again.", 0);

@@ -4,31 +4,35 @@
 //    limited per network before the password is checked, and the error never says which part was wrong.
 //  - Sessions: a signed cookie (HMAC with the SESSION_SECRET secret) naming the user, HttpOnly, Secure,
 //    SameSite=Strict, valid for 30 days. Nothing is stored for it.
-//  - Access: the super admin opens all three PMUs read-only and can comment on rows; each PMU login opens, edits and
-//    comments on only its own. Checked on every call.
+//  - Access: the super admin opens all three PMUs read-only and can comment on rows; each PMU login opens and edits
+//    only its own. Checked on every call.
 //  - Requests that change anything must be same-origin JSON carrying the X-WT header (no cross-site forms).
 //  - Sheets: one D1 row per PMU per week. Saves carry a version number, so two people saving at once never
 //    overwrite each other: the later save is re-applied on top of the earlier one.
-//  - Comments: one D1 row each, on a sheet row or one of its cells (new ones on the whole row). Anyone who can open
-//    the PMU can comment and resolve a row's conversation; only the author can delete.
+//  - Comments column: the super admin's box on each row. Only the super admin writes or deletes there; the PMU
+//    reads, and either of them resolves or reopens.
+//  - Cell comments and documents (worker/cells.ts): a PMU's own login comments on single cells and attaches files to
+//    them. Comments are never sent to the super admin; documents can be opened by anyone who can open the PMU.
 //  - Today's priorities: the super admin stars tasks, shown at the top of that PMU's sheet. A star ends when the task is done.
 //  - Notifications: a new priority, an admin's comment or follow-up note is listed for that PMU until it has seen it.
-//    A PMU's comment is listed for the super admin in the same way.
+//    The super admin has none.
 //  - Add to the sheet: a PMU's own login can send typed text or audio (read by Groq, with the GROQ_API_KEY secret)
 //    and get back rows to add. Nothing is stored here: the rows are added by the browser like any other edit.
 
 import type { Comment } from "../src/lib/comments";
 import { todayISO } from "../src/lib/dates";
-import { applyOp, carryForward, cleanSections, FILL_CELLS, isDone, newId, type FillCell, type Section, type Week } from "../src/lib/sheet";
+import { applyOp, carryForward, cleanSections, isDone, newId, type FillCell, type Section, type Week } from "../src/lib/sheet";
 import type { Priority } from "../src/lib/priorities";
 import { toNotices, type NoticeKind, type NoticeRecord } from "../src/lib/notifications";
 import { EXISTING_ROWS_MAX } from "../src/lib/ai-rows";
 import { extractRows, GroqError, transcribeAudio } from "./groq";
+import { cellsRoute, removeWeekCells } from "./cells";
+import { body, fail, json } from "./http";
 import type { Cadence, Followup, FollowupLogEntry } from "../src/lib/tracking";
 import { createSessionToken, readSessionToken, SESSION_DAYS } from "../src/lib/session";
-import { ADMIN_COMMENT_NAME, canAccess, canEdit, findUserId, homePath, isPmuId, PMU_IDS, PMUS, USERS, type PmuId, type User, type UserId } from "../src/lib/users";
+import { ADMIN_COMMENT_NAME, canAccess, canEdit, findUserId, homePath, isPmuId, PMU_IDS, PMUS, USERS, type PmuId, type User } from "../src/lib/users";
 import {
-  createCommentSchema,
+  rowCommentSchema,
   createWeekSchema,
   extractSchema,
   followupDoneSchema,
@@ -54,19 +58,6 @@ interface Env {
 
 const COOKIE = "__Host-wt_session";
 
-const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
-      ...headers,
-    },
-  });
-
-const fail = (error: string, status: number) => json({ error }, status);
-
 function readCookie(req: Request, name: string): string | undefined {
   const header = req.headers.get("Cookie") ?? "";
   for (const part of header.split(";")) {
@@ -91,10 +82,6 @@ function timingSafeEqual(a: string, b: string): boolean {
   let diff = x.length ^ y.length;
   for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
   return diff === 0;
-}
-
-async function body(req: Request): Promise<unknown> {
-  return req.json().catch(() => null);
 }
 
 // ---------- Storage ----------
@@ -134,10 +121,7 @@ async function getWeek(env: Env, pmu: PmuId, weekOf: string) {
 interface CommentRow {
   id: string;
   row_id: string;
-  cell: string | null;
   body: string;
-  author_id: string;
-  author: string;
   created_at: string;
   resolved_at: string | null;
   resolved_by: string | null;
@@ -146,26 +130,24 @@ interface CommentRow {
 const toComment = (row: CommentRow): Comment => ({
   id: row.id,
   rowId: row.row_id,
-  // A comment on a column the sheet no longer has stays on its row.
-  cell: (FILL_CELLS as readonly (string | null)[]).includes(row.cell) ? (row.cell as FillCell) : null,
   body: row.body,
-  authorId: row.author_id as UserId,
-  author: row.author_id === USERS.admin.id ? ADMIN_COMMENT_NAME : row.author,
+  author: ADMIN_COMMENT_NAME,
   createdAt: row.created_at,
   resolvedAt: row.resolved_at,
   resolvedBy: row.resolved_by === USERS.admin.name ? ADMIN_COMMENT_NAME : row.resolved_by,
 });
 
+// The Comments column is the super admin's. Comments that PMU logins wrote there earlier stay stored but are not shown.
 async function listComments(env: Env, pmu: PmuId, weekOf: string): Promise<Comment[]> {
-  const { results } = await env.DB.prepare("SELECT * FROM comments WHERE pmu = ? AND week_of = ? ORDER BY created_at")
-    .bind(pmu, weekOf)
+  const { results } = await env.DB.prepare("SELECT * FROM comments WHERE pmu = ? AND week_of = ? AND author_id = ? ORDER BY created_at")
+    .bind(pmu, weekOf, USERS.admin.id)
     .all<CommentRow>();
   return results.map(toComment);
 }
 
 async function openCommentCount(env: Env, pmu: PmuId, weekOf: string): Promise<number> {
-  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM comments WHERE pmu = ? AND week_of = ? AND resolved_at IS NULL")
-    .bind(pmu, weekOf)
+  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM comments WHERE pmu = ? AND week_of = ? AND author_id = ? AND resolved_at IS NULL")
+    .bind(pmu, weekOf, USERS.admin.id)
     .first<{ n: number }>();
   return row?.n ?? 0;
 }
@@ -205,13 +187,11 @@ async function dropFinishedPriorities(env: Env, pmu: PmuId, weekOf: string, sect
 // Notifications are extra: failing to write one never stops the admin's action that caused it.
 async function notify(
   env: Env,
-  notice: { pmu: PmuId; kind: NoticeKind; rowId: string; weekOf?: string; cell?: FillCell | null; sourceId?: string; body?: string; forAdmin?: boolean }
+  notice: { pmu: PmuId; kind: NoticeKind; rowId: string; weekOf?: string; sourceId?: string; body?: string }
 ): Promise<void> {
   try {
-    await env.DB.prepare(
-      "INSERT INTO notifications (id, pmu, audience, kind, row_id, week_of, cell, source_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    )
-      .bind(newId(), notice.pmu, notice.forAdmin ? "admin" : "pmu", notice.kind, notice.rowId, notice.weekOf ?? null, notice.cell ?? null, notice.sourceId ?? null, notice.body ?? "", new Date().toISOString())
+    await env.DB.prepare("INSERT INTO notifications (id, pmu, kind, row_id, week_of, source_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(newId(), notice.pmu, notice.kind, notice.rowId, notice.weekOf ?? null, notice.sourceId ?? null, notice.body ?? "", new Date().toISOString())
       .run();
   } catch (err) {
     console.error("[notifications] could not add:", err);
@@ -259,14 +239,11 @@ async function describeNotices(env: Env, pmu: PmuId, records: NoticeRecord[]) {
   return toNotices(records, weeks.filter((week) => week !== null));
 }
 
-/**
- * The notifications of a PMU, or of the super admin when `pmu` is null, that haven't been dismissed, and the
- * record that some have now been seen or dismissed.
- */
-async function notificationRoute(req: Request, env: Env, pmu: PmuId | null, action: string | undefined): Promise<Response> {
-  // Fixed text, never input.
-  const mine = pmu ? "audience = 'pmu' AND pmu = ?" : "audience = 'admin'";
-  const owner = pmu ? [pmu] : [];
+/** A PMU's notifications that haven't been dismissed, and the record that some have now been seen or dismissed. */
+async function notificationRoute(req: Request, env: Env, pmu: PmuId, action: string | undefined): Promise<Response> {
+  // Fixed text, never input. Rows once addressed to the super admin (audience 'admin') are not the PMU's.
+  const mine = "audience = 'pmu' AND pmu = ?";
+  const owner = [pmu];
   if (!action) {
     if (req.method !== "GET") return fail("Method not allowed", 405);
     let records: NoticeRecord[] = [];
@@ -279,9 +256,7 @@ async function notificationRoute(req: Request, env: Env, pmu: PmuId | null, acti
       // Until the notifications table exists, the bell is simply empty.
       console.error("[notifications] could not read:", err);
     }
-    const sheets = [...new Set(records.map((r) => r.pmu))];
-    const notices = (await Promise.all(sheets.map((sheet) => describeNotices(env, sheet, records.filter((r) => r.pmu === sheet))))).flat();
-    return json({ notices: notices.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) });
+    return json({ notices: records.length ? await describeNotices(env, pmu, records) : [] });
   }
   if (req.method !== "POST") return fail("Method not allowed", 405);
   const parsed = (action === "seen" ? seenNotificationsSchema : dismissNotificationsSchema).safeParse(await body(req));
@@ -387,9 +362,10 @@ async function createWeek(req: Request, env: Env, user: User, pmu: PmuId): Promi
   )
     .bind(pmu, weekOf, JSON.stringify(content), now, user.name)
     .run();
-  // A replaced sheet has new rows, so comments on the old ones have nothing left to point at.
+  // A replaced sheet has new rows, so comments and documents on the old ones have nothing left to point at.
   if (existing) {
     await env.DB.prepare("DELETE FROM comments WHERE pmu = ? AND week_of = ?").bind(pmu, weekOf).run();
+    await removeWeekCells(env.DB, pmu, weekOf);
     await dropNotices(env, "pmu = ? AND week_of = ?", pmu, weekOf);
   }
   return json({ week: await getWeek(env, pmu, weekOf) }, 201);
@@ -421,40 +397,39 @@ async function patchWeek(req: Request, env: Env, user: User, pmu: PmuId, weekOf:
   return fail("Someone else is saving this sheet right now. Try again.", 409);
 }
 
-async function addComment(req: Request, env: Env, user: User, pmu: PmuId, weekOf: string): Promise<Response> {
-  const parsed = createCommentSchema.safeParse(await body(req));
+/**
+ * What the super admin has written in a row's box. The text replaces the row's open comment, or takes it
+ * away when empty; resolved ones are left as they are. Returns the row's comments as they now stand.
+ */
+async function saveRowComment(req: Request, env: Env, user: User, pmu: PmuId, weekOf: string, rowId: string): Promise<Response> {
+  const parsed = rowCommentSchema.safeParse(await body(req));
   if (!parsed.success) return fail(formatZodError(parsed.error), 400);
   const week = await getWeek(env, pmu, weekOf);
   if (!week) return fail("That week's sheet no longer exists.", 404);
-  // Every login comments on the whole row. Older comments may still name a cell.
-  const { rowId, body: text } = parsed.data;
   if (!week.sections.some((s) => s.rows.some((r) => r.id === rowId))) return fail("That row has been deleted.", 404);
-  const comment: Comment = {
-    id: newId(),
-    rowId,
-    cell: null,
-    body: text,
-    authorId: user.id,
-    author: user.pmu ? user.name : ADMIN_COMMENT_NAME,
-    createdAt: new Date().toISOString(),
-    resolvedAt: null,
-    resolvedBy: null,
-  };
-  await env.DB.prepare(
-    "INSERT INTO comments (id, pmu, week_of, row_id, cell, body, author_id, author, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-  )
-    .bind(comment.id, pmu, weekOf, rowId, null, text, user.id, user.name, comment.createdAt)
-    .run();
-  // Whoever didn't write it is told: the PMU about the super admin's comments, and the super admin about the PMU's.
-  await notify(env, { pmu, kind: "comment", rowId, weekOf, sourceId: comment.id, body: text, forAdmin: Boolean(user.pmu) });
-  return json({ comment }, 201);
+
+  const rowComments = async () => (await listComments(env, pmu, weekOf)).filter((c) => c.rowId === rowId);
+  const open = (await rowComments()).filter((c) => !c.resolvedAt);
+  const text = parsed.data.body;
+  if (text === open.map((c) => c.body).join("\n\n")) return json({ comments: await rowComments() });
+
+  for (const old of open) {
+    await env.DB.prepare("DELETE FROM comments WHERE id = ?").bind(old.id).run();
+    await dropNotices(env, "source_id = ?", old.id);
+  }
+  if (text) {
+    const id = newId();
+    await env.DB.prepare("INSERT INTO comments (id, pmu, week_of, row_id, body, author_id, author, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, pmu, weekOf, rowId, text, user.id, user.name, new Date().toISOString())
+      .run();
+    await notify(env, { pmu, kind: "comment", rowId, weekOf, sourceId: id, body: text });
+  }
+  return json({ comments: await rowComments() });
 }
 
-async function deleteComment(env: Env, user: User, pmu: PmuId, id: string): Promise<Response> {
-  const row = await env.DB.prepare("SELECT * FROM comments WHERE id = ? AND pmu = ?").bind(id, pmu).first<CommentRow>();
-  if (!row) return fail("That comment has been deleted.", 404);
-  if (row.author_id !== user.id) return fail("Only the person who wrote a comment can delete it.", 403);
-  await env.DB.prepare("DELETE FROM comments WHERE id = ?").bind(id).run();
+async function deleteComment(env: Env, pmu: PmuId, id: string): Promise<Response> {
+  const result = await env.DB.prepare("DELETE FROM comments WHERE id = ? AND pmu = ? AND author_id = ?").bind(id, pmu, USERS.admin.id).run();
+  if (!result.meta.changes) return fail("That comment has been deleted.", 404);
   await dropNotices(env, "source_id = ?", id);
   return json({ ok: true });
 }
@@ -465,9 +440,9 @@ async function resolveComments(req: Request, env: Env, user: User, pmu: PmuId): 
   const { ids, resolved } = parsed.data;
   const [resolvedAt, resolvedBy] = resolved ? [new Date().toISOString(), user.name] : [null, null];
   const { results } = await env.DB.prepare(
-    "UPDATE comments SET resolved_at = ?, resolved_by = ? WHERE pmu = ? AND id IN (SELECT value FROM json_each(?)) RETURNING *"
+    "UPDATE comments SET resolved_at = ?, resolved_by = ? WHERE pmu = ? AND author_id = ? AND id IN (SELECT value FROM json_each(?)) RETURNING *"
   )
-    .bind(resolvedAt, resolvedBy, pmu, JSON.stringify(ids))
+    .bind(resolvedAt, resolvedBy, pmu, USERS.admin.id, JSON.stringify(ids))
     .all<CommentRow>();
   if (results.length === 0) return fail("Those comments have been deleted.", 404);
   return json({ comments: results.map(toComment) });
@@ -603,6 +578,7 @@ async function priorityRoute(req: Request, env: Env, pmu: PmuId, rowId: string):
 }
 
 const READ_ONLY = "The super admin can view and comment on PMU sheets, but only the PMU's own login can edit them.";
+const ADMIN_COMMENTS_ONLY = "Only the super admin writes in the Comments column.";
 
 async function api(req: Request, env: Env, url: URL): Promise<Response> {
   const path = url.pathname;
@@ -647,17 +623,11 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ rowIds: (await listPriorities(env, pmu)).map((p) => p.row_id) });
   }
 
-  const adminNoticeMatch = path.match(/^\/api\/admin\/notifications(?:\/(seen|dismiss))?$/);
-  if (adminNoticeMatch) {
-    if (user.pmu) return fail("Only the super admin has these notifications.", 403);
-    return notificationRoute(req, env, null, adminNoticeMatch[1]);
-  }
-
   const noticeMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/notifications(?:\/(seen|dismiss))?$/);
   if (noticeMatch) {
     const [, pmu, action] = noticeMatch;
     if (!isPmuId(pmu)) return fail("No such PMU", 404);
-    // Notifications are the PMU's own; the super admin has their own and can't clear these.
+    // Notifications are the PMU's own. The super admin has none, and can't clear these.
     if (!canEdit(user, pmu)) return fail("Only the PMU's own login has these notifications.", 403);
     return notificationRoute(req, env, pmu, action);
   }
@@ -668,7 +638,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     if (!isPmuId(pmu)) return fail("No such PMU", 404);
     if (!canAccess(user, pmu)) return fail("This login can't open that PMU.", 403);
     if (!id && method === "PATCH") return resolveComments(req, env, user, pmu);
-    if (id && method === "DELETE") return deleteComment(env, user, pmu, id);
+    if (id && method === "DELETE") return user.pmu ? fail(ADMIN_COMMENTS_ONLY, 403) : deleteComment(env, pmu, id);
     return fail("Method not allowed", 405);
   }
 
@@ -707,15 +677,20 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     return isTranscribe ? transcribe(req, env) : extract(req, env, aiPmu, aiWeek);
   }
 
-  const match = path.match(/^\/api\/pmus\/([a-z-]+)\/weeks(?:\/(\d{4}-\d{2}-\d{2})(\/comments)?)?$/);
+  const cells = await cellsRoute(req, env.DB, user, path, async (cellPmu, cellWeek) => (await getWeek(env, cellPmu, cellWeek))?.sections ?? null);
+  if (cells) return cells;
+
+  const match = path.match(/^\/api\/pmus\/([a-z-]+)\/weeks(?:\/(\d{4}-\d{2}-\d{2})(\/comments(?:\/([A-Za-z0-9_-]{1,64}))?)?)?$/);
   if (!match) return fail("Not found", 404);
-  const [, pmu, weekOf, comments] = match;
+  const [, pmu, weekOf, comments, commentRow] = match;
   if (!isPmuId(pmu)) return fail("No such PMU", 404);
   if (!canAccess(user, pmu)) return fail("This login can't open that PMU.", 403);
 
   if (weekOf && comments) {
-    if (method === "GET") return json({ comments: await listComments(env, pmu, weekOf) });
-    if (method === "POST") return addComment(req, env, user, pmu, weekOf);
+    if (method === "GET" && !commentRow) return json({ comments: await listComments(env, pmu, weekOf) });
+    if (method === "PUT" && commentRow) {
+      return user.pmu ? fail(ADMIN_COMMENTS_ONLY, 403) : saveRowComment(req, env, user, pmu, weekOf, commentRow);
+    }
     return fail("Method not allowed", 405);
   }
   if (method !== "GET" && !canEdit(user, pmu)) return fail(READ_ONLY, 403);
@@ -733,6 +708,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
       const result = await env.DB.prepare("DELETE FROM weeks WHERE pmu = ? AND week_of = ?").bind(pmu, weekOf).run();
       if (!result.meta.changes) return fail("That week's sheet no longer exists.", 404);
       await env.DB.prepare("DELETE FROM comments WHERE pmu = ? AND week_of = ?").bind(pmu, weekOf).run();
+      await removeWeekCells(env.DB, pmu, weekOf);
       await dropNotices(env, "pmu = ? AND week_of = ?", pmu, weekOf);
       return json({ ok: true });
     }

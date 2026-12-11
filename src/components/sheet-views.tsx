@@ -1,15 +1,16 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Maximize2, Pencil, Plus } from "lucide-react";
+import { CellChips, CellMarks } from "./cell-extras";
 import { InlineCell } from "./inline-cell";
+import type { CellExtras } from "./use-cell-extras";
 import { PriorityMark, StarButton } from "./priority";
-import type { PagedSection } from "@/lib/paging";
 import { toRuns } from "@/lib/richtext";
 import { isDone, LAYOUT_COLUMNS, SECTION_NAME, type ColumnDef, type ColumnKey, type FillCell, type Row, type RowFields, type Section } from "@/lib/sheet";
 import type { Layout } from "@/lib/users";
 
 export interface ViewProps {
   layout: Layout;
-  sections: PagedSection[];
+  sections: Section[];
   /** Each group's colour class, by name. */
   tones: ReadonlyMap<string, string>;
   /** Today's priorities, on the latest week only. `toggle` is the admin's: without it the stars only show. */
@@ -23,6 +24,8 @@ export interface ViewProps {
   readOnly: boolean;
   /** What goes in the Comments column for a row. Left out when printing. */
   commentColumn?: (rowId: string, compact: boolean) => ReactNode;
+  /** Comments and documents on single cells. Left out when printing. */
+  extras?: CellExtras;
   /** cell is the column tapped, so the opened row can start at it. */
   onOpenRow: (rowId: string, cell?: FillCell | null) => void;
   /** When given, clicking a cell edits just that cell in place. */
@@ -92,9 +95,9 @@ function tableColumns({ layout, star, commentColumn }: ViewProps): TableColumn[]
 const emptyText = (filtered: boolean) => (filtered ? "No matching rows." : "No rows yet.");
 
 /** The colour of a group. */
-const toneOf = (props: ViewProps, section: PagedSection): string => props.tones.get(section.component) || "";
+const toneOf = (props: ViewProps, section: Section): string => props.tones.get(section.component) || "";
 
-function SectionTools({ section, props, align = "center" }: { section: PagedSection; props: ViewProps; align?: "center" | "end" }) {
+function SectionTools({ section, props, align = "center" }: { section: Section; props: ViewProps; align?: "center" | "end" }) {
   const noun = SECTION_NAME[props.layout].toLowerCase();
   if (props.readOnly) return null;
   return (
@@ -129,12 +132,12 @@ function SectionTools({ section, props, align = "center" }: { section: PagedSect
 
 const flashClass = ({ flashId, spotlight }: ViewProps, row: Row) => (flashId !== row.id ? "" : spotlight ? "spotlight" : "flash");
 
-function useFlashScroll({ flashId, spotlight }: ViewProps, root: HTMLElement | null, sections: PagedSection[]) {
+function useFlashScroll({ flashId, spotlight }: ViewProps, root: HTMLElement | null, sections: Section[]) {
   useLayoutEffect(() => {
     if (!flashId || !root) return;
     const el = root.querySelector<HTMLElement>(`[data-row="${flashId}"]`);
     el?.scrollIntoView({ block: spotlight ? "center" : "nearest", behavior: "smooth" });
-    // Also when the rows change: a row on another page only appears once that page is showing.
+    // Also when the rows change: a row hidden by a filter only appears once the filter is cleared.
   }, [flashId, spotlight, root, sections]);
 }
 
@@ -300,6 +303,7 @@ export function SheetTable(props: ViewProps) {
                           <InlineCell
                             row={row}
                             cell={c.key as FillCell}
+                            extras={props.extras}
                             onSave={(patch) => {
                               setActive(null);
                               inline(row.id, patch);
@@ -317,10 +321,14 @@ export function SheetTable(props: ViewProps) {
                       <td
                         key={c.key}
                         data-cell={c.key}
-                        className={`cell ${c.center ? "text-center" : ""} ${fillClass(row, c.key as FillCell)} ${inline ? "editable" : ""}`}
+                        className={`cell ${c.center ? "text-center" : ""} ${fillClass(row, c.key as FillCell)} ${inline ? "editable" : ""} ${
+                          // Room under the text for the buttons and the documents marker.
+                          props.extras && (props.extras.canNote || props.extras.canUpload || props.extras.documentsAt(row.id, c.key as FillCell).length) ? "has-marks" : ""
+                        }`}
                         title={inline ? "Click to edit" : undefined}
                       >
                         {cellContent(c.key, row, props)}
+                        {props.extras && <CellMarks rowId={row.id} cell={c.key as FillCell} extras={props.extras} />}
                       </td>
                     );
                   })}
@@ -361,7 +369,7 @@ export function SheetCards(props: ViewProps) {
           >
             <h2 className={`min-w-0 flex-1 text-sm font-semibold leading-snug ${toneOf(props, section) ? "tone-name" : ""}`}>
               <RichText text={section.component} />
-              <span className="ml-1.5 font-normal text-muted">· {section.total ?? section.rows.length}</span>
+              <span className="ml-1.5 font-normal text-muted">· {section.rows.length}</span>
             </h2>
             <SectionTools section={section} props={props} align="end" />
           </div>
@@ -402,7 +410,10 @@ export function SheetCards(props: ViewProps) {
                       </div>
                     )}
                   </button>
-                  {props.commentColumn && <div className="mt-1">{props.commentColumn(row.id, false)}</div>}
+                  {props.extras && <CellChips row={row} layout={layout} extras={props.extras} />}
+                  {props.commentColumn && (
+                    <div className="mt-1 rounded-xl border border-line bg-surface p-2 empty:hidden">{props.commentColumn(row.id, false)}</div>
+                  )}
                 </li>
               );
             })}

@@ -33,9 +33,9 @@ describe("toNotices", () => {
     expect(notices.map((n) => n.kind)).toEqual(["comment"]);
   });
 
-  it("tells the super admin which PMU commented", () => {
-    expect(noticeLabel(record("comment", open.id), true)).toBe("Khelo India commented");
-    expect(noticeLabel(record("comment", open.id), false)).toBe("JS commented");
+  it("says what the super admin did", () => {
+    expect(noticeLabel(record("comment", open.id))).toBe("JS commented");
+    expect(noticeLabel(record("priority", open.id))).toBe("Marked as a priority");
   });
 
   it("drops notifications whose task or week has gone", () => {

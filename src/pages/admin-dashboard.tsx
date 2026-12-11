@@ -2,7 +2,6 @@ import { useState } from "react";
 import { CalendarClock, Check } from "lucide-react";
 import { FollowupSheet } from "@/components/followup-sheet";
 import { FollowupLabel, FollowupNote } from "@/components/item-card";
-import { Pagination, usePaging } from "@/components/pagination";
 import { StarButton } from "@/components/priority";
 import { useToast } from "@/components/toast";
 import { btn, card, PmuBadge } from "@/components/ui";
@@ -19,7 +18,6 @@ export function DashboardPage({ data }: AdminPageProps) {
   const [open, setOpen] = useState<string | null>(null);
   const openItem: TrackedItem | undefined = items.find((i) => i.key === open);
   const [busy, setBusy] = useState<string | null>(null);
-  const priorityPaging = usePaging(priorities.length);
 
   async function followedUp(item: TrackedItem) {
     setBusy(item.key);
@@ -56,7 +54,7 @@ export function DashboardPage({ data }: AdminPageProps) {
               <span className="border-l border-line px-3.5 py-2.5">Follow-up</span>
             </div>
             <ul className="divide-y divide-line">
-              {priorities.slice(priorityPaging.start, priorityPaging.start + priorityPaging.size).map((item) => (
+              {priorities.map((item) => (
                 <li key={item.key} className="grid grid-cols-1 md:grid-cols-2">
                   <div className="flex items-start gap-1 px-2">
                     <StarButton marked task={item.title} onToggle={() => void data.toggleStar(item).catch(fail)} className="mt-2.5" />
@@ -90,7 +88,6 @@ export function DashboardPage({ data }: AdminPageProps) {
             </ul>
           </div>
         )}
-        <Pagination paging={priorityPaging} noun="priority" className="mt-3" />
       </section>
 
       {openItem && <FollowupSheet item={openItem} today={today} onSaved={data.saveFollowup} onClose={() => setOpen(null)} />}

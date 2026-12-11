@@ -1,4 +1,4 @@
-// Notifications. A PMU hears what the super admin has done on its sheet; the super admin hears what the PMUs comment.
+// Notifications. A PMU hears what the super admin has done on its sheet. The super admin has none.
 import { isDone, type FillCell, type Week } from "./sheet";
 import { rowTitle } from "./tracking";
 import { ADMIN_COMMENT_NAME, PMUS, type PmuId } from "./users";
@@ -55,6 +55,5 @@ const PMU_LABEL: Record<NoticeKind, string> = {
   followup: "Admin's note",
 };
 
-/** The heading of a notification. The super admin's are all comments, so they say which PMU wrote. */
-export const noticeLabel = (notice: Pick<NoticeRecord, "kind" | "pmu">, forAdmin: boolean): string =>
-  forAdmin ? `${PMUS[notice.pmu].name} commented` : PMU_LABEL[notice.kind];
+/** The heading of a notification. */
+export const noticeLabel = (notice: Pick<NoticeRecord, "kind">): string => PMU_LABEL[notice.kind];

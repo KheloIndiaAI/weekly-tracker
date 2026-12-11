@@ -96,7 +96,7 @@ export function Shell({
 
           <div className="ml-auto flex min-w-0 items-center justify-end gap-1">
             {!user.pmu && <GlobalSearch />}
-            <NotificationBell pmu={user.pmu} />
+            {user.pmu && <NotificationBell pmu={user.pmu} />}
             <ThemeButton />
             <Menu
               className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm font-medium hover:bg-raised"

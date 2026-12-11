@@ -47,7 +47,7 @@ describe("readTable", () => {
     expect(sections.map((s) => [s.component, s.rows.map((r) => r.task)])).toEqual([
       ["Training", ["Review the pending project proposals today", "Send letter", "Follow up"]],
     ]);
-    expect(table.warnings).toEqual(["No Responsibility or Next Steps column was found. If the PDF splits the table across pages sideways, save it again with all columns on one page."]);
+    expect(table.warnings).toEqual(["No Responsibility or Next Steps column was found. If the table is split across pages sideways, put all its columns on one page."]);
   });
 
   it("reads a heading across the table as a group, keeping new lines and bold words", () => {
