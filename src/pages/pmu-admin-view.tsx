@@ -13,7 +13,7 @@ export function PmuTabs({ pmu, view }: { pmu: PmuId; view: "sheet" | "admin" }) 
     { id: "admin", href: `/${pmu}/admin-view`, label: "How admin sees it", icon: Eye },
   ] as const;
   return (
-    <nav aria-label="Pages" className="no-print mb-4">
+    <nav aria-label="Pages" className="no-print">
       <div className="inline-flex gap-1 rounded-xl border border-line bg-raised p-1">
         {tabs.map((tab) => (
           <a

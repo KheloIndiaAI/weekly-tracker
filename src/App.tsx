@@ -85,11 +85,8 @@ export function App() {
         <AdminArea path={path} />
       ) : isPmuId(segment) && session.user.pmu ? (
         <>
-          <PmuTabs pmu={segment} view={onAdminView ? "admin" : "sheet"} />
           {/* The sheet stays mounted behind the other page, so changes still being saved aren't lost by switching. */}
-          <div hidden={onAdminView}>
-            <TrackerPage key={segment} pmu={segment} user={session.user} />
-          </div>
+          <TrackerPage key={segment} pmu={segment} user={session.user} hidden={onAdminView} tabs={<PmuTabs pmu={segment} view={onAdminView ? "admin" : "sheet"} />} />
           {onAdminView && <PmuAdminView pmu={segment} />}
         </>
       ) : isPmuId(segment) ? (

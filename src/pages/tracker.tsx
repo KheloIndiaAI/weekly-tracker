@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   CalendarPlus,
   ChevronLeft,
@@ -12,6 +12,8 @@ import {
   LayoutGrid,
   LoaderCircle,
   MoreHorizontal,
+  PanelTopClose,
+  PanelTopOpen,
   PencilLine,
   Plus,
   Printer,
@@ -74,6 +76,7 @@ type ViewMode = "sheet" | "cards";
 
 const VIEW_KEY = "view-mode";
 const PHONE_VIEW_KEY = "view-mode-phone";
+const CONTROLS_KEY = "sheet-controls";
 const ZOOM_KEY = "sheet-zoom";
 /** Text sizes for the whole-sheet view on phones, smallest first. */
 const ZOOMS = [0.4, 0.5, 0.62, 0.78];
@@ -123,7 +126,19 @@ interface Step {
 /** The most edits the server takes in one save. */
 const OPS_PER_SAVE = 200;
 
-export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
+export function TrackerPage({
+  pmu,
+  user,
+  tabs,
+  hidden = false,
+}: {
+  pmu: PmuId;
+  user: User;
+  /** A PMU's page switcher, which shares a row with the button that puts the controls away. */
+  tabs?: ReactNode;
+  /** Another page is showing; the sheet stays mounted behind it. */
+  hidden?: boolean;
+}) {
   const info = PMUS[pmu];
   const editable = canEdit(user, pmu);
   const layout = info.layout;
@@ -181,6 +196,14 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     return () => media.removeEventListener("change", onChange);
   }, []);
   const mode: ViewMode = view ?? "sheet";
+  // On a computer, everything above the sheet (week and actions, search and filters, formatting) can be put away.
+  const [controlsOn, setControlsOn] = useState(() => localStorage.getItem(CONTROLS_KEY) !== "hidden");
+  const tucked = !narrow && week !== null && !controlsOn;
+  const toolbarShown = !readOnly && !narrow && mode === "sheet" && controlsOn;
+  const toggleControls = () => {
+    setControlsOn(!controlsOn);
+    localStorage.setItem(CONTROLS_KEY, controlsOn ? "hidden" : "shown");
+  };
 
   /** `jumped`: the row was asked for from elsewhere, so its highlight stays up long enough to find it. */
   const flash = (id: string, jumped = false) => {
@@ -854,15 +877,72 @@ ${update.status}`;
   const editingRow = editing?.kind === "row" ? findRow(week?.sections ?? [], editing.rowId) : null;
   const editingSection = editing?.kind === "section" ? week?.sections.find((s) => s.id === editing.sectionId) : null;
 
+  const ControlsIcon = controlsOn ? PanelTopClose : PanelTopOpen;
+  const controlsLabel = controlsOn ? "Hide controls" : "Show controls";
+  // Beside a PMU's page tabs the button is spelt out. The super admin has no tabs, so there it is an icon that ends
+  // the header's buttons, rather than taking a row of its own.
+  const controlsToggle =
+    !hidden && !narrow && week !== null ? (
+      tabs ? (
+        <div className="ml-auto inline-flex rounded-xl border border-line bg-raised p-1">
+          <button
+            type="button"
+            onClick={toggleControls}
+            className="inline-flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 text-sm font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
+          >
+            <ControlsIcon className="h-4 w-4" aria-hidden /> {controlsLabel}
+          </button>
+        </div>
+      ) : (
+        <button type="button" className={`${btn.secondary} px-2.5 ${tucked ? "ml-auto" : ""}`} title={controlsLabel} aria-label={controlsLabel} onClick={toggleControls}>
+          <ControlsIcon className="h-4 w-4" aria-hidden />
+        </button>
+      )
+    ) : null;
+  const toggleInHeader = !tabs && !tucked;
+  const saveState = week && (
+    <p className="flex items-center gap-1.5 text-xs text-muted" aria-live="polite">
+      {saving === "saving" ? (
+        <>
+          <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden /> Saving…
+        </>
+      ) : saving === "error" ? (
+        <>
+          <CloudOff className="h-3.5 w-3.5 text-danger" aria-hidden /> Not saved
+        </>
+      ) : (
+        <>
+          <Cloud className="h-3.5 w-3.5" aria-hidden /> Saved · {week.updatedBy}, {relativeTime(week.updatedAt)}
+        </>
+      )}
+    </p>
+  );
+
   return (
-    <div>
+    <>
+    {(tabs || tucked) && (
+      <div className="no-print mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+        {tabs}
+        {/* With the controls put away, this still says which sheet is open and whether it is saved. */}
+        {!hidden && tucked && (
+          <>
+            <p className="min-w-0 truncate text-sm text-muted">
+              <span className="font-semibold text-ink">{info.name}</span> · {weekRange(week.weekOf)}
+            </p>
+            {saveState}
+          </>
+        )}
+        {!toggleInHeader && controlsToggle}
+      </div>
+    )}
+    <div hidden={hidden}>
       <div className="print-only mb-2">
         <h1 className="text-center text-lg font-bold">
           {info.name} {tracker ? "Activity Tracker" : "Priority Activity List"} ({week ? weekRange(week.weekOf) : ""}){officerName ? ` - ${officerName}` : ""}
         </h1>
       </div>
 
-      <header className="no-print mb-4 flex flex-wrap items-center gap-x-4 gap-y-3">
+      <header className={`no-print mb-4 flex flex-wrap items-center gap-x-4 gap-y-3 ${tucked ? "hidden" : ""}`}>
         <div className="flex min-w-0 items-center gap-3">
           <PmuBadge pmu={pmu} size="lg" />
           <div className="min-w-0">
@@ -897,23 +977,7 @@ ${update.status}`;
           </div>
         )}
 
-        {week && (
-          <p className="flex items-center gap-1.5 text-xs text-muted" aria-live="polite">
-            {saving === "saving" ? (
-              <>
-                <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden /> Saving…
-              </>
-            ) : saving === "error" ? (
-              <>
-                <CloudOff className="h-3.5 w-3.5 text-danger" aria-hidden /> Not saved
-              </>
-            ) : (
-              <>
-                <Cloud className="h-3.5 w-3.5" aria-hidden /> Saved · {week.updatedBy}, {relativeTime(week.updatedAt)}
-              </>
-            )}
-          </p>
-        )}
+        {saveState}
 
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {editable ? (
@@ -986,6 +1050,7 @@ ${update.status}`;
               </>
             )}
           </Menu>
+          {toggleInHeader && controlsToggle}
         </div>
       </header>
 
@@ -1017,7 +1082,7 @@ ${update.status}`;
         </Empty>
       ) : (
         <>
-          <div className="no-print mb-3 flex flex-wrap items-center gap-2">
+          <div className={`no-print mb-3 flex flex-wrap items-center gap-2 ${tucked ? "hidden" : ""}`}>
             <div className="relative min-w-0 flex-1 basis-40 sm:basis-64 lg:max-w-sm">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
               <input
@@ -1118,8 +1183,8 @@ ${update.status}`;
               </Empty>
             )
           ) : (
-            <div className="scroll-mt-20 space-y-3" style={!readOnly && !narrow && mode === "sheet" ? ({ "--toolbar-h": "52px" } as React.CSSProperties) : undefined}>
-              {!readOnly && !narrow && mode === "sheet" && (
+            <div className="scroll-mt-20 space-y-3" style={toolbarShown ? ({ "--toolbar-h": "52px" } as React.CSSProperties) : undefined}>
+              {toolbarShown && (
                 <SheetToolbar
                   cells={picked}
                   rows={pickedRows.length}
@@ -1179,7 +1244,7 @@ ${update.status}`;
                   extras={printing ? undefined : extras}
                   onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell })}
                   onEditCell={(rowId, patch) => dispatch({ type: "updateRow", rowId, patch })}
-                  selected={readOnly ? undefined : selected}
+                  selected={toolbarShown ? selected : undefined}
                   onSelectCell={selectCell}
                   onOpenSection={(sectionId) => setEditing({ kind: "section", sectionId })}
                   onAddRow={(sectionId) => startNewRow(sectionId)}
@@ -1346,6 +1411,7 @@ ${update.status}`;
         />
       )}
     </div>
+    </>
   );
 }
 
