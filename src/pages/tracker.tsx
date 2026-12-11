@@ -147,7 +147,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
 
   const weekRef = useRef(week);
   weekRef.current = week;
-  const { rowIds: priorities, setRowIds: setPriorities, refresh: refreshPriorities } = usePriorityRows(pmu);
+  const { rowIds: priorities, adminRowIds: adminPriorities, setRowIds: setPriorities, refresh: refreshPriorities } = usePriorityRows(pmu);
   const queue = useRef<{ weekOf: string; ops: Op[] }[]>([]);
   const sending = useRef(false);
 
@@ -398,9 +398,8 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     };
   }, [week]);
 
-  // Priorities only mean something on the latest week. Everyone who opens the sheet sees them; only the super admin sets them.
+  // Priorities only mean something on the latest week. Everyone who opens the sheet can star tasks.
   const latest = week !== null && weeks?.[0] === week.weekOf;
-  const canStar = !user.pmu && latest;
   const marked = useMemo(() => new Set(latest ? priorities : []), [latest, priorities]);
   // Only the Khelo India login filters by officer or team.
   const canPickOfficer = user.pmu === "khelo-india";
@@ -449,8 +448,9 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     };
     return week.sections.map((s) => ({ ...s, rows: s.rows.filter(keep) })).filter((s) => s.rows.length > 0);
   }, [week, query, filter, officer, filtered, notes, marked]);
-  // The admin's stars are buttons; a PMU just sees which of its tasks have one.
-  const star = canStar ? { marked, toggle: toggleStar } : marked.size > 0 ? { marked } : undefined;
+  // A PMU sees the super admin's stars but can't take them off.
+  const locked = useMemo(() => new Set(user.pmu ? adminPriorities : []), [user.pmu, adminPriorities]);
+  const star = latest ? { marked, locked, toggle: toggleStar } : undefined;
   // Taken from the whole sheet, so a group keeps its colour while the rows are filtered.
   const tones = useMemo(() => groupTones(week?.sections ?? []), [week]);
   const visibleCount = visible.reduce((n, s) => n + s.rows.length, 0);
@@ -956,7 +956,7 @@ ${update.status}`;
           ) : visibleCount === 0 && filtered ? (
             filter === "today" && !query.trim() ? (
               <Empty title="No priorities for today">
-                <p>{canStar ? "Star a task to add it here." : "The admin hasn't marked any task for today."}</p>
+                <p>Star a task to add it here.</p>
               </Empty>
             ) : (
               <Empty title="Nothing matches">

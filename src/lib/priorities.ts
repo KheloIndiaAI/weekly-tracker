@@ -1,8 +1,11 @@
-// Today's priorities: tasks the super admin stars for a PMU. A task stops being a priority once it is done.
+// Today's priorities: tasks starred on a PMU's sheet, by its own login or the super admin. A task stops being a
+// priority once it is done.
 import type { PmuId } from "./users";
 
-/** A star the admin has put on a task. */
+/** A star on a task. */
 export interface Priority {
   pmu: PmuId;
   rowId: string;
+  /** The super admin's stars can't be taken off by the PMU. */
+  byAdmin: boolean;
 }

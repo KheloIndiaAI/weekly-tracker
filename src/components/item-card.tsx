@@ -104,7 +104,7 @@ export function ItemCard({
   showSection?: boolean;
   /** Shown to a PMU: what the admin sees of the item, without the admin's own follow-up notes and buttons. */
   forPmu?: boolean;
-  /** The admin's star for today's priorities. */
+  /** The star for today's priorities. */
   star?: { marked: boolean; toggle: () => void };
   /** Marks one of today's priorities where there is no star to click. */
   priority?: boolean;

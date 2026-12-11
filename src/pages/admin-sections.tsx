@@ -28,7 +28,7 @@ export type SectionsData = {
   items: Item[];
   today: string;
   saveFollowup?: (followup: Followup) => void;
-  /** Keys of today's priorities. Only the admin can change them. */
+  /** Keys of today's priorities. On this page only the admin changes them. */
   starred?: ReadonlySet<string>;
   toggleStar?: (item: Item) => Promise<void>;
 };

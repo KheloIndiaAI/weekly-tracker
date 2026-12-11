@@ -13,8 +13,8 @@ export interface ViewProps {
   sections: Section[];
   /** Each group's colour class, by name. */
   tones: ReadonlyMap<string, string>;
-  /** Today's priorities, on the latest week only. `toggle` is the admin's: without it the stars only show. */
-  star?: { marked: ReadonlySet<string>; toggle?: (rowId: string) => void };
+  /** Today's priorities, on the latest week only. A `locked` star only shows: this login can't take it off. */
+  star?: { marked: ReadonlySet<string>; locked: ReadonlySet<string>; toggle: (rowId: string) => void };
   serial: Map<string, number>;
   filtered: boolean;
   flashId: string | null;
@@ -63,15 +63,14 @@ function cellContent(key: ColumnKey, row: Row, props: ViewProps): ReactNode {
   }
 }
 
-/** Whether a row has a star beside it: every open row for the admin, only the priorities for a PMU. */
-const hasStar = ({ star }: ViewProps, row: Row) => Boolean(star && !isDone(row) && (star.toggle || star.marked.has(row.id)));
+/** Whether a row has a star beside it: every open row on the latest week. */
+const hasStar = ({ star }: ViewProps, row: Row) => Boolean(star) && !isDone(row);
 
 function RowStar({ row, props, className = "" }: { row: Row; props: ViewProps; className?: string }) {
   const { star } = props;
   // A finished task can't be a priority.
   if (!star || !hasStar(props, row)) return null;
-  const { toggle } = star;
-  if (!toggle) {
+  if (star.locked.has(row.id)) {
     return (
       <span className={`no-print inline-flex h-6 w-6 shrink-0 items-center justify-center ${className}`}>
         <PriorityMark />
@@ -79,7 +78,7 @@ function RowStar({ row, props, className = "" }: { row: Row; props: ViewProps; c
     );
   }
   const task = `row ${props.serial.get(row.id) ?? ""}`;
-  return <StarButton small marked={star.marked.has(row.id)} task={task} onToggle={() => toggle(row.id)} className={className} />;
+  return <StarButton small marked={star.marked.has(row.id)} task={task} onToggle={() => star.toggle(row.id)} className={className} />;
 }
 
 type TableColumn = Omit<ColumnDef, "key"> & { key: ColumnKey | "comments"; min?: number };

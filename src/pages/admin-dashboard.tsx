@@ -12,7 +12,7 @@ import { PMUS } from "@/lib/users";
 import type { AdminPageProps } from "./admin";
 
 export function DashboardPage({ data }: AdminPageProps) {
-  const { items, starred, today } = data;
+  const { items, starred, teamStarred, today } = data;
   const { show, fail } = useToast();
   const priorities = items.filter((i) => starred.has(i.key));
   const [open, setOpen] = useState<string | null>(null);
@@ -64,6 +64,7 @@ export function DashboardPage({ data }: AdminPageProps) {
                         <span className="line-clamp-3 font-medium">{item.title || "(untitled)"}</span>
                         <span className="mt-0.5 block text-xs text-muted">
                           {PMUS[item.pmu].name} · {item.section}
+                          {teamStarred.has(item.key) && " · Starred by the team"}
                         </span>
                         {item.status && <span className="mt-0.5 line-clamp-2 text-xs text-muted">{item.status.replace(/\*\*/g, "")}</span>}
                       </span>

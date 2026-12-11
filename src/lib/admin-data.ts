@@ -53,6 +53,8 @@ export function useAdminData() {
     const marks = new Set((data?.priorities ?? []).map((p) => `${p.pmu}:${p.rowId}`));
     return new Set(items.filter((i) => !i.done && marks.has(i.key)).map((i) => i.key));
   }, [data, items]);
+  /** Keys of the stars a team put on itself, rather than the super admin. */
+  const teamStarred = useMemo(() => new Set((data?.priorities ?? []).filter((p) => !p.byAdmin).map((p) => `${p.pmu}:${p.rowId}`)), [data]);
 
   /** Stars or unstars an item at once, then saves it. */
   const toggleStar = useCallback(
@@ -61,7 +63,7 @@ export function useAdminData() {
       setData((now) => {
         if (!now) return now;
         const rest = now.priorities.filter((p) => !(p.pmu === pmu && p.rowId === rowId));
-        return { ...now, priorities: on ? [...rest, { pmu, rowId }] : rest };
+        return { ...now, priorities: on ? [...rest, { pmu, rowId, byAdmin: true }] : rest };
       });
       try {
         await setPriority(pmu, rowId, on);
@@ -72,7 +74,7 @@ export function useAdminData() {
     [starred, refresh]
   );
 
-  return { entries: data?.entries ?? null, followups: data?.followups ?? [], items, starred, toggleStar, today, loadedAt, failed, refresh, saveFollowup };
+  return { entries: data?.entries ?? null, followups: data?.followups ?? [], items, starred, teamStarred, toggleStar, today, loadedAt, failed, refresh, saveFollowup };
 }
 
 export type AdminData = ReturnType<typeof useAdminData>;

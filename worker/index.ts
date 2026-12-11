@@ -13,7 +13,8 @@
 //    reads, and either of them resolves or reopens.
 //  - Cell comments and documents (worker/cells.ts): a PMU's own login comments on single cells and attaches files to
 //    them. Comments are never sent to the super admin; documents can be opened by anyone who can open the PMU.
-//  - Today's priorities: the super admin stars tasks, shown at the top of that PMU's sheet. A star ends when the task is done.
+//  - Today's priorities: the PMU's own login and the super admin star tasks; only the super admin removes the ones
+//    the admin starred. A star ends when the task is done.
 //  - Notifications: a new priority, an admin's comment or follow-up note is listed for that PMU until it has seen it.
 //    The super admin has none.
 //  - Add to the sheet: a PMU's own login can send typed text or audio (read by Groq, with the GROQ_API_KEY secret)
@@ -155,11 +156,12 @@ async function openCommentCount(env: Env, pmu: PmuId, weekOf: string): Promise<n
 interface PriorityRow {
   pmu: string;
   row_id: string;
+  marked_by: string;
 }
 
 async function listPriorities(env: Env, pmu?: PmuId): Promise<PriorityRow[]> {
   try {
-    const query = env.DB.prepare(`SELECT pmu, row_id FROM priorities${pmu ? " WHERE pmu = ?" : ""}`);
+    const query = env.DB.prepare(`SELECT pmu, row_id, marked_by FROM priorities${pmu ? " WHERE pmu = ?" : ""}`);
     const { results } = await (pmu ? query.bind(pmu) : query).all<PriorityRow>();
     return results;
   } catch (err) {
@@ -169,7 +171,9 @@ async function listPriorities(env: Env, pmu?: PmuId): Promise<PriorityRow[]> {
   }
 }
 
-const toPriority = (row: PriorityRow): Priority => ({ pmu: row.pmu as PmuId, rowId: row.row_id });
+const isAdminStar = (row: { marked_by: string }) => row.marked_by === USERS.admin.id;
+
+const toPriority = (row: PriorityRow): Priority => ({ pmu: row.pmu as PmuId, rowId: row.row_id, byAdmin: isAdminStar(row) });
 
 /** Takes the star off tasks that have just been marked done. Never stops the save that finished them. */
 async function dropFinishedPriorities(env: Env, pmu: PmuId, weekOf: string, sections: Section[], touched: Set<string>): Promise<void> {
@@ -557,9 +561,14 @@ async function followupRoute(req: Request, env: Env, pmu: PmuId, rowId: string, 
   return fail("Not found", 404);
 }
 
-/** The super admin stars or unstars a task on a PMU's latest sheet. */
-async function priorityRoute(req: Request, env: Env, pmu: PmuId, rowId: string): Promise<Response> {
+/**
+ * Stars or unstars a task on a PMU's latest sheet, for the PMU's own login or the super admin. The super admin's
+ * stars come off only for the super admin, and only they notify the PMU.
+ */
+async function priorityRoute(req: Request, env: Env, user: User, pmu: PmuId, rowId: string): Promise<Response> {
   if (req.method === "DELETE") {
+    const current = await env.DB.prepare("SELECT marked_by FROM priorities WHERE pmu = ? AND row_id = ?").bind(pmu, rowId).first<{ marked_by: string }>();
+    if (user.pmu && current && isAdminStar(current)) return fail("The super admin marked this priority, so only the super admin can remove it.", 403);
     await env.DB.prepare("DELETE FROM priorities WHERE pmu = ? AND row_id = ?").bind(pmu, rowId).run();
     await dropNotices(env, "pmu = ? AND row_id = ? AND kind = 'priority'", pmu, rowId);
     return json({ ok: true });
@@ -570,10 +579,12 @@ async function priorityRoute(req: Request, env: Env, pmu: PmuId, rowId: string):
   const row = week?.sections.flatMap((s) => s.rows).find((r) => r.id === rowId);
   if (!row) return fail("That item is no longer on the sheet.", 404);
   if (isDone(row)) return fail("That task is already done.", 409);
-  const added = await env.DB.prepare("INSERT INTO priorities (pmu, row_id, marked_at) VALUES (?, ?, ?) ON CONFLICT (pmu, row_id) DO NOTHING")
-    .bind(pmu, rowId, new Date().toISOString())
+  const added = await env.DB.prepare(
+    "INSERT INTO priorities (pmu, row_id, marked_at, marked_by) VALUES (?, ?, ?, ?) ON CONFLICT (pmu, row_id) DO NOTHING"
+  )
+    .bind(pmu, rowId, new Date().toISOString(), user.id)
     .run();
-  if (added.meta.changes) await notify(env, { pmu, kind: "priority", rowId });
+  if (added.meta.changes && !user.pmu) await notify(env, { pmu, kind: "priority", rowId });
   return json({ ok: true });
 }
 
@@ -606,21 +617,15 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     return followupRoute(req, env, pmu, rowId, action, user);
   }
 
-  const priorityMatch = path.match(/^\/api\/admin\/priorities\/([a-z-]+)\/([A-Za-z0-9_-]{1,64})$/);
-  if (priorityMatch) {
-    const [, pmu, rowId] = priorityMatch;
-    if (user.pmu) return fail("Only the super admin can set priorities.", 403);
-    if (!isPmuId(pmu)) return fail("No such PMU", 404);
-    return priorityRoute(req, env, pmu, rowId);
-  }
-
-  const starsMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/priorities$/);
+  const starsMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/priorities(?:\/([A-Za-z0-9_-]{1,64}))?$/);
   if (starsMatch) {
-    const [, pmu] = starsMatch;
+    const [, pmu, rowId] = starsMatch;
     if (!isPmuId(pmu)) return fail("No such PMU", 404);
     if (!canAccess(user, pmu)) return fail("This login can't open that PMU.", 403);
+    if (rowId) return priorityRoute(req, env, user, pmu, rowId);
     if (method !== "GET") return fail("Method not allowed", 405);
-    return json({ rowIds: (await listPriorities(env, pmu)).map((p) => p.row_id) });
+    const stars = await listPriorities(env, pmu);
+    return json({ rowIds: stars.map((p) => p.row_id), adminRowIds: stars.filter(isAdminStar).map((p) => p.row_id) });
   }
 
   const noticeMatch = path.match(/^\/api\/pmus\/([a-z-]+)\/notifications(?:\/(seen|dismiss))?$/);

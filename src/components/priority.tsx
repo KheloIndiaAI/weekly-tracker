@@ -1,6 +1,6 @@
 import { Star } from "lucide-react";
 
-/** The admin's star: adds a task to today's priorities, or takes it off. */
+/** Adds a task to today's priorities, or takes it off. */
 export function StarButton({
   marked,
   task,
@@ -39,5 +39,5 @@ export function StarButton({
   );
 }
 
-/** Shows a PMU that a task is one of today's priorities. Only the admin's star can be clicked. */
+/** A priority this login can only see: the super admin's star, shown to a PMU. */
 export const PriorityMark = () => <Star className="h-4 w-4 shrink-0 fill-current text-warn" role="img" aria-label="Today's priority" />;
