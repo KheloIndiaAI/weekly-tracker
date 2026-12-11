@@ -1,4 +1,4 @@
-# Every push to main is checked and built, its database changes applied, and deployed to Cloudflare (the weekly-tracker Worker).
+# Every push to main is checked and built, its database changes applied, and deployed to Cloudflare (the wt Worker).
 # Repository secrets: CLOUDFLARE_API_TOKEN (a token that can deploy this Worker and edit its D1 database) and CLOUDFLARE_ACCOUNT_ID.
 name: Deploy
 

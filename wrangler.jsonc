@@ -1,9 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // Cloudflare hosting: https://weekly-tracker.<account>.workers.dev
+  // Cloudflare hosting: https://wt.ir-module.workers.dev
   // worker/index.ts answers every /api/* call: sign-in, sessions, and the PMU sheets kept in D1.
   // Everything else is the app's built files (dist/, from npm run build), served as static assets.
-  "name": "weekly-tracker",
+  "name": "wt",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
