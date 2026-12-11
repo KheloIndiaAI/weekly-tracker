@@ -4,6 +4,7 @@ import type { ViewBlock, ViewCell } from "./document-view";
 import { buildSections, clean, hueName, matchHeader, type Column, type ImportResult, type SourceRow } from "./import-rows";
 import { fromRuns, toRuns } from "./richtext";
 import {
+  BASE_SIZE,
   LAYOUT_COLUMNS,
   type ColumnKey,
   type FillCell,
@@ -367,10 +368,20 @@ function writeRow(target: ExcelJS.Row, serial: number, row: Row, layout: Layout,
       bold: styled || (key === "component" && layout === "tracker"),
       ...(styled && color ? { color: { argb: `FF${color}` } } : {}),
     };
+    const format = key === "sno" ? undefined : row.formats?.[key as FillCell];
+    if (format) {
+      if (format.font) font.name = format.font;
+      // The screen's usual size becomes the file's usual size, and others keep their proportion.
+      if (format.size) font.size = Math.round((format.size * size) / BASE_SIZE);
+      if (format.bold) font.bold = true;
+      if (format.italic) font.italic = true;
+      if (format.underline) font.underline = true;
+      if (format.color) font.color = { argb: `FF${format.color.slice(1).toUpperCase()}` };
+    }
     cell.value = cellValue(key, row, serial, font);
     cell.font = font;
     cell.border = border;
-    cell.alignment = { horizontal: center ? "center" : "left", vertical: layout === "tracker" ? "middle" : "top", wrapText: true };
+    cell.alignment = { horizontal: format?.align ?? (center ? "center" : "left"), vertical: layout === "tracker" ? "middle" : "top", wrapText: true };
     if (key === "sno") return;
     const fill = row.fills[key as FillCell] ?? (row.highlight !== "none" ? row.highlight : null);
     if (fill && fill !== "none") cell.fill = solid(HIGHLIGHT_FILL[fill]);

@@ -3,12 +3,22 @@ import { NOTE_MAX } from "./ai-rows";
 import { CELL_NOTE_MAX } from "./cells";
 import { COMMENT_MAX } from "./comments";
 import { isRealDate } from "./dates";
-import { FILL_CELLS, HIGHLIGHTS, TEXT_STYLES } from "./sheet";
+import { ALIGNMENTS, FILL_CELLS, HIGHLIGHTS, MAX_SIZE, MIN_SIZE, SHEET_FONTS, TEXT_STYLES } from "./sheet";
 
 const id = z.string().min(1).max(64);
 const text = (max: number) => z.string().max(max);
 const isoDate = z.string().refine(isRealDate, "must be a date like 2026-11-20");
 const index = z.number().int().min(0).max(10_000);
+
+const cellFormat = z.object({
+  font: z.enum(SHEET_FONTS).optional(),
+  size: z.number().min(MIN_SIZE).max(MAX_SIZE).optional(),
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  underline: z.boolean().optional(),
+  color: z.string().regex(/^#[0-9a-f]{6}$/, "must be a colour such as #c00000").optional(),
+  align: z.enum(ALIGNMENTS).optional(),
+});
 
 const rowFields = {
   component: text(300),
@@ -19,6 +29,8 @@ const rowFields = {
   highlight: z.enum(HIGHLIGHTS),
   fills: z.partialRecord(z.enum(FILL_CELLS), z.enum(HIGHLIGHTS)),
   text: z.enum(TEXT_STYLES),
+  // Optional with no default: a default would wipe the formatting on every other edit.
+  formats: z.partialRecord(z.enum(FILL_CELLS), cellFormat).optional(),
 };
 
 export const rowSchema = z.object({ id, ...rowFields });

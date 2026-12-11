@@ -4,8 +4,9 @@ import { CellChips, CellMarks } from "./cell-extras";
 import { InlineCell } from "./inline-cell";
 import type { CellExtras } from "./use-cell-extras";
 import { PriorityMark, StarButton } from "./priority";
+import { formatClass, formatStyle } from "@/lib/cell-style";
 import { toRuns } from "@/lib/richtext";
-import { isDone, LAYOUT_COLUMNS, SECTION_NAME, type ColumnDef, type ColumnKey, type FillCell, type Row, type RowFields, type Section } from "@/lib/sheet";
+import { isDone, LAYOUT_COLUMNS, SECTION_NAME, type CellFormat, type ColumnDef, type ColumnKey, type FillCell, type Row, type RowFields, type Section } from "@/lib/sheet";
 import type { Layout } from "@/lib/users";
 
 export interface ViewProps {
@@ -28,6 +29,10 @@ export interface ViewProps {
   extras?: CellExtras;
   /** cell is the column tapped, so the opened row can start at it. */
   onOpenRow: (rowId: string, cell?: FillCell | null) => void;
+  /** Cells picked for the toolbar, as "rowId:cell". */
+  selected?: ReadonlySet<string>;
+  /** `add` keeps the cells already picked (Ctrl or Shift held). */
+  onSelectCell?: (rowId: string, cell: FillCell, add: boolean) => void;
   /** When given, clicking a cell edits just that cell in place. */
   onEditCell?: (rowId: string, patch: Partial<RowFields>) => void;
   onOpenSection: (sectionId: string) => void;
@@ -263,6 +268,12 @@ export function SheetTable(props: ViewProps) {
                     const td = (event.target as HTMLElement).closest("td");
                     if (td?.classList.contains("editing")) return;
                     const cell = td?.dataset.cell as FillCell | undefined;
+                    const add = event.ctrlKey || event.metaKey || event.shiftKey;
+                    if (inline && cell) props.onSelectCell?.(row.id, cell, add);
+                    if (inline && cell && add) {
+                      window.getSelection()?.removeAllRanges();
+                      return;
+                    }
                     if (inline && cell) setActive({ rowId: row.id, cell });
                     else props.onOpenRow(row.id, cell);
                   }}
@@ -320,7 +331,10 @@ export function SheetTable(props: ViewProps) {
                       <td
                         key={c.key}
                         data-cell={c.key}
-                        className={`cell ${c.center ? "text-center" : ""} ${fillClass(row, c.key as FillCell)} ${inline ? "editable" : ""} ${
+                        style={formatStyle(row.formats?.[c.key as FillCell])}
+                        className={`cell ${c.center ? "text-center" : ""} ${fillClass(row, c.key as FillCell)} ${inline ? "editable" : ""} ${formatClass(row.formats?.[c.key as FillCell])} ${
+                          props.selected?.has(`${row.id}:${c.key}`) ? "picked" : ""
+                        } ${
                           // Room under the text for the buttons and the documents marker.
                           props.extras && (props.extras.canNote || props.extras.canUpload || props.extras.documentsAt(row.id, c.key as FillCell).length) ? "has-marks" : ""
                         }`}
@@ -341,12 +355,12 @@ export function SheetTable(props: ViewProps) {
   );
 }
 
-function CardBlock({ title, text, fill }: { title: string; text: string; fill: string }) {
+function CardBlock({ title, text, fill, format }: { title: string; text: string; fill: string; format?: CellFormat }) {
   if (!text) return null;
   return (
     <div className={`rounded-lg px-2.5 py-2 ${fill || "bg-raised/70"}`}>
       <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{title}</p>
-      <p className="mt-0.5 whitespace-pre-wrap text-sm leading-relaxed">
+      <p className={`mt-0.5 whitespace-pre-wrap text-sm leading-relaxed ${formatClass(format)}`} style={formatStyle(format)}>
         <RichText text={text} />
       </p>
     </div>
@@ -397,15 +411,18 @@ export function SheetCards(props: ViewProps) {
                       )}
                     </div>
                     {row.task && (
-                      <p className={`mt-2 whitespace-pre-wrap text-[15px] leading-snug ${fillClass(row, "task") ? `${fillClass(row, "task")} -mx-1 rounded px-1` : ""}`}>
+                      <p
+                        className={`mt-2 whitespace-pre-wrap text-[15px] leading-snug ${formatClass(row.formats?.task)} ${fillClass(row, "task") ? `${fillClass(row, "task")} -mx-1 rounded px-1` : ""}`}
+                        style={formatStyle(row.formats?.task)}
+                      >
                         <RichText text={row.task} className={row.text === "normal" ? "font-medium" : `tx-${row.text}`} />
                       </p>
                     )}
                     {tracker && row.responsibility && <p className="mt-1.5 text-xs text-muted">{row.responsibility}</p>}
                     {(row.status || row.nextSteps) && (
                       <div className="mt-2.5 grid gap-2">
-                        <CardBlock title={tracker ? "Status" : "Status (as on date)"} text={row.status} fill={fillClass(row, "status")} />
-                        <CardBlock title={tracker ? "Next steps" : "Next step"} text={row.nextSteps} fill={fillClass(row, "nextSteps")} />
+                        <CardBlock title={tracker ? "Status" : "Status (as on date)"} text={row.status} fill={fillClass(row, "status")} format={row.formats?.status} />
+                        <CardBlock title={tracker ? "Next steps" : "Next step"} text={row.nextSteps} fill={fillClass(row, "nextSteps")} format={row.formats?.nextSteps} />
                       </div>
                     )}
                   </button>

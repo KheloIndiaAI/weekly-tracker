@@ -29,6 +29,39 @@ export const TEXT_STYLE_LABEL: Record<TextStyle, string> = {
 export const FILL_CELLS = ["component", "task", "responsibility", "status", "nextSteps"] as const;
 export type FillCell = (typeof FILL_CELLS)[number];
 
+/** The lettering of one cell, as set from the toolbar. Anything left out follows the sheet's own look. */
+export interface CellFormat {
+  font?: SheetFont;
+  /** In pixels at normal zoom. */
+  size?: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  /** A colour such as #c00000. */
+  color?: string;
+  align?: Alignment;
+}
+
+export type CellFormats = Partial<Record<FillCell, CellFormat>>;
+
+export const SHEET_FONTS = ["Calibri", "Arial", "Times New Roman", "Cambria"] as const;
+export type SheetFont = (typeof SHEET_FONTS)[number];
+
+export const ALIGNMENTS = ["left", "center", "right"] as const;
+export type Alignment = (typeof ALIGNMENTS)[number];
+
+export const FONT_SIZES = [10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32] as const;
+/** The sheet's own text size. */
+export const BASE_SIZE = 13;
+export const MIN_SIZE = 8;
+export const MAX_SIZE = 48;
+
+/** The next size up or down the list from the one a cell has now. */
+export function stepSize(size: number, change: 1 | -1): number {
+  const next = change > 0 ? FONT_SIZES.find((s) => s > size) : [...FONT_SIZES].reverse().find((s) => s < size);
+  return next ?? size;
+}
+
 export interface Row {
   id: string;
   /** The row's own component label, used by the activity layout (SGM, NSDF). */
@@ -42,6 +75,8 @@ export interface Row {
   highlight: Highlight;
   /** Colours for single cells, drawn over the row colour. */
   fills: Partial<Record<FillCell, Highlight>>;
+  /** Font, size, colour and so on for single cells. */
+  formats?: CellFormats;
   text: TextStyle;
   /** When the PMU last saved a change to this row. Set by the server, never by the browser. */
   updatedAt?: string;
@@ -90,6 +125,7 @@ export function blankRow(patch: Partial<RowFields> = {}): Row {
     nextSteps: "",
     highlight: "none",
     fills: {},
+    formats: {},
     text: "normal",
     ...patch,
   };
@@ -110,6 +146,7 @@ export function cleanRow(row: Row): Row {
     highlight: row.highlight ?? "none",
     fills,
     text: row.text ?? "normal",
+    formats: Object.fromEntries(Object.entries(row.formats ?? {}).filter(([key]) => (FILL_CELLS as readonly string[]).includes(key))),
     ...(row.updatedAt ? { updatedAt: row.updatedAt } : {}),
   };
 }
@@ -178,6 +215,54 @@ export function applyOp(sections: Section[], op: Op): Section[] {
       const next = sections.filter((s) => s.id !== op.sectionId);
       next.splice(clamp(op.index, next.length), 0, section);
       return next;
+    }
+  }
+}
+
+/** The edits that take `ops` back, given the sheet as it was before them. Used by Undo. */
+export function invertOps(sections: Section[], ops: Op[]): Op[] {
+  const inverse: Op[] = [];
+  let now = sections;
+  for (const op of ops) {
+    const back = invertOp(now, op);
+    if (back) inverse.unshift(back);
+    now = applyOp(now, op);
+  }
+  return inverse;
+}
+
+function invertOp(sections: Section[], op: Op): Op | null {
+  switch (op.type) {
+    case "addRow":
+      return { type: "deleteRow", rowId: op.row.id };
+    case "updateRow": {
+      const found = findRow(sections, op.rowId);
+      if (!found) return null;
+      // A cell that had no formatting goes back to an empty set, which is saved; "undefined" would not be.
+      const patch = Object.fromEntries(Object.keys(op.patch).map((key) => [key, found.row[key as keyof RowFields] ?? (key === "formats" ? {} : "")]));
+      return { type: "updateRow", rowId: op.rowId, patch: patch as Partial<RowFields> };
+    }
+    case "deleteRow": {
+      const found = findRow(sections, op.rowId);
+      return found && { type: "addRow", sectionId: found.section.id, index: found.index, row: found.row };
+    }
+    case "moveRow": {
+      const found = findRow(sections, op.rowId);
+      return found && { type: "moveRow", rowId: op.rowId, sectionId: found.section.id, index: found.index };
+    }
+    case "addSection":
+      return { type: "deleteSection", sectionId: op.section.id };
+    case "updateSection": {
+      const section = sections.find((s) => s.id === op.sectionId);
+      return section ? { type: "updateSection", sectionId: op.sectionId, component: section.component } : null;
+    }
+    case "deleteSection": {
+      const index = sections.findIndex((s) => s.id === op.sectionId);
+      return index === -1 ? null : { type: "addSection", index, section: sections[index] };
+    }
+    case "moveSection": {
+      const index = sections.findIndex((s) => s.id === op.sectionId);
+      return index === -1 ? null : { type: "moveSection", sectionId: op.sectionId, index };
     }
   }
 }

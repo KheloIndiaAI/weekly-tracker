@@ -44,12 +44,17 @@ import {
   applyOp,
   blankRow,
   findRow,
+  invertOps,
   isDone,
+  LAYOUT_COLUMNS,
   newId,
   SECTION_NAME,
   serials,
   weekStats,
+  type CellFormat,
+  type CellFormats,
   type FillCell,
+  type Highlight,
   type Op,
   type Row,
   type RowFields,
@@ -58,6 +63,7 @@ import {
   groupTones,
 } from "@/lib/sheet";
 import { canEdit, isOwnLogin, PMUS, type PmuId, type User } from "@/lib/users";
+import { SheetToolbar } from "@/components/sheet-toolbar";
 import { AddToSheet } from "@/components/add-to-sheet";
 import type { DraftRow, RowUpdate } from "@/lib/ai-rows";
 
@@ -105,6 +111,16 @@ function useToday() {
   return today;
 }
 
+/** A change made on this screen: the edits themselves, and the ones that take them back. */
+interface Step {
+  weekOf: string;
+  undo: Op[];
+  redo: Op[];
+}
+
+/** The most edits the server takes in one save. */
+const OPS_PER_SAVE = 200;
+
 export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   const info = PMUS[pmu];
   const editable = canEdit(user, pmu);
@@ -149,6 +165,11 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   weekRef.current = week;
   const { rowIds: priorities, adminRowIds: adminPriorities, setRowIds: setPriorities, refresh: refreshPriorities } = usePriorityRows(pmu);
   const queue = useRef<{ weekOf: string; ops: Op[] }[]>([]);
+  /** Edits made on this screen, for Undo and Redo. */
+  const history = useRef<{ undo: Step[]; redo: Step[] }>({ undo: [], redo: [] });
+  const [, setHistoryAt] = useState(0);
+  /** Cells picked for the toolbar, as "rowId:cell". */
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const sending = useRef(false);
 
   useEffect(() => {
@@ -277,7 +298,10 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     if (sending.current || queue.current.length === 0) return;
     const { weekOf } = queue.current[0];
     const batch: Op[] = [];
-    while (queue.current.length && queue.current[0].weekOf === weekOf) batch.push(...queue.current.shift()!.ops);
+    // The server takes a limited number of changes at once; the rest go in the next save.
+    while (queue.current.length && queue.current[0].weekOf === weekOf && batch.length + queue.current[0].ops.length <= OPS_PER_SAVE) {
+      batch.push(...queue.current.shift()!.ops);
+    }
     sending.current = true;
     setSaving("saving");
     try {
@@ -294,22 +318,51 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
     } catch (err) {
       sending.current = false;
       queue.current = [];
+      history.current = { undo: [], redo: [] };
       setSaving("error");
       fail(err);
       void loadWeek(weekOf);
     }
   }, [pmu, fail, loadWeek, refreshPriorities]);
 
-  const dispatch = useCallback(
-    (...ops: Op[]) => {
+  /** Shows the changes at once and queues them for saving. */
+  const send = useCallback(
+    (ops: Op[]) => {
       const current = weekRef.current;
       if (!current || ops.length === 0) return;
+      const sections = ops.reduce(applyOp, current.sections);
+      // Kept up to date at once, so a second change made before the screen redraws builds on this one.
+      weekRef.current = { ...current, sections };
       setWeek((w) => (w ? { ...w, sections: ops.reduce(applyOp, w.sections) } : w));
-      queue.current.push({ weekOf: current.weekOf, ops });
+      for (let i = 0; i < ops.length; i += OPS_PER_SAVE) queue.current.push({ weekOf: current.weekOf, ops: ops.slice(i, i + OPS_PER_SAVE) });
       void flush();
     },
     [flush]
   );
+
+  const dispatch = useCallback(
+    (...ops: Op[]) => {
+      const current = weekRef.current;
+      if (!current || ops.length === 0) return;
+      history.current.undo = [...history.current.undo.slice(-99), { weekOf: current.weekOf, undo: invertOps(current.sections, ops), redo: ops }];
+      history.current.redo = [];
+      setHistoryAt((n) => n + 1);
+      send(ops);
+    },
+    [send]
+  );
+
+  /** Takes back the last change made here on the open week, or puts it back again. */
+  const travel = (direction: "undo" | "redo") => {
+    const from = history.current[direction];
+    const step = from.at(-1);
+    if (!step || step.weekOf !== weekRef.current?.weekOf) return;
+    from.pop();
+    history.current[direction === "undo" ? "redo" : "undo"].push(step);
+    setHistoryAt((n) => n + 1);
+    send(step[direction]);
+  };
+  const canTravel = (direction: "undo" | "redo") => Boolean(week) && history.current[direction].at(-1)?.weekOf === week?.weekOf;
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -380,6 +433,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   const openComments = comments.filter((c) => !c.resolvedAt && findRow(week?.sections ?? [], c.rowId)).length;
 
   const switchAccess = (value: "edit" | "view") => {
+    setSelected(new Set());
     setAccess(value);
     localStorage.setItem(accessKey(pmu), value);
     setEditing(null);
@@ -605,6 +659,77 @@ ${update.status}`;
     }
   };
 
+  // ---------- Toolbar ----------
+
+  // Another week has its own rows, even where they were carried over under the same names.
+  const openWeek = week?.weekOf;
+  useEffect(() => setSelected(new Set()), [openWeek]);
+
+  const cellKeys = LAYOUT_COLUMNS[layout].flatMap((c) => (c.key === "sno" ? [] : [c.key]));
+  const selectCell = (rowId: string, cell: FillCell, add: boolean) => {
+    const key = `${rowId}:${cell}`;
+    setSelected((now) => {
+      if (!add) return new Set([key]);
+      const next = new Set(now);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  };
+  const selectAll = () => setSelected(new Set(visible.flatMap((s) => s.rows.flatMap((row) => cellKeys.map((cell) => `${row.id}:${cell}`)))));
+
+  /** The picked cells that are still on the sheet. */
+  const picked = [...selected].flatMap((key) => {
+    const [rowId, cell] = key.split(":") as [string, FillCell];
+    const found = findRow(week?.sections ?? [], rowId);
+    return found ? [{ row: found.row, cell }] : [];
+  });
+  const pickedRows = [...new Set(picked.map((p) => p.row.id))];
+
+  /** One change for each row that has picked cells. */
+  const changePicked = (change: (row: Row, cells: FillCell[]) => Partial<RowFields>) => {
+    const sections = sectionsOf();
+    dispatch(
+      ...pickedRows.flatMap((rowId): Op[] => {
+        const row = findRow(sections, rowId)?.row;
+        if (!row) return [];
+        const cells = picked.filter((p) => p.row.id === rowId).map((p) => p.cell);
+        return [{ type: "updateRow", rowId, patch: change(row, cells) }];
+      })
+    );
+  };
+  const formatPicked = (change: (format: CellFormat) => CellFormat) =>
+    changePicked((row, cells) => {
+      const formats: CellFormats = { ...row.formats };
+      for (const cell of cells) {
+        const next = Object.fromEntries(Object.entries(change(formats[cell] ?? {})).filter(([, value]) => value !== undefined && value !== false));
+        if (Object.keys(next).length) formats[cell] = next;
+        else delete formats[cell];
+      }
+      return { formats };
+    });
+  const fillPicked = (fill: Highlight) => changePicked((row, cells) => ({ fills: { ...row.fills, ...Object.fromEntries(cells.map((cell) => [cell, fill])) } }));
+
+  const rowTools = {
+    addBelow: () => {
+      const rowId = pickedRows.at(-1);
+      if (rowId) rowAction(rowId, "insertBelow");
+    },
+    toggleDone: () => {
+      const rows = pickedRows.flatMap((id) => findRow(sectionsOf(), id)?.row ?? []);
+      const done = rows.every((row) => row.highlight === "green");
+      dispatch(...rows.map((row): Op => ({ type: "updateRow", rowId: row.id, patch: { highlight: done ? "none" : "green" } })));
+    },
+    remove: () => {
+      if (pickedRows.length === 0) return;
+      if (pickedRows.length > 1 && !window.confirm(`Delete ${pickedRows.length} rows?`)) return;
+      const ops = pickedRows.map((rowId): Op => ({ type: "deleteRow", rowId }));
+      const back = invertOps(sectionsOf(), ops);
+      dispatch(...ops);
+      setSelected(new Set());
+      show(ops.length === 1 ? "Row deleted" : `${ops.length} rows deleted`, () => dispatch(...back));
+    },
+  };
+
   const deleteSection = (sectionId: string) => {
     const sections = sectionsOf();
     const index = sections.findIndex((s) => s.id === sectionId);
@@ -666,6 +791,13 @@ ${update.status}`;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
+      const typing = target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
+      const key = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && (key === "z" || key === "y") && !typing && !readOnly && !document.querySelector("dialog[open]")) {
+        event.preventDefault();
+        travel(key === "y" || event.shiftKey ? "redo" : "undo");
+        return;
+      }
       if (event.ctrlKey || event.metaKey || event.altKey || target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
       if (document.querySelector("dialog[open]")) return;
       if (event.key === "/") {
@@ -964,7 +1096,24 @@ ${update.status}`;
               </Empty>
             )
           ) : (
-            <div className="scroll-mt-20 space-y-3">
+            <div className="scroll-mt-20 space-y-3" style={!readOnly && !narrow && mode === "sheet" ? ({ "--toolbar-h": "52px" } as React.CSSProperties) : undefined}>
+              {!readOnly && !narrow && mode === "sheet" && (
+                <SheetToolbar
+                  cells={picked}
+                  rows={pickedRows.length}
+                  canUndo={canTravel("undo")}
+                  canRedo={canTravel("redo")}
+                  onUndo={() => travel("undo")}
+                  onRedo={() => travel("redo")}
+                  onSelectAll={selectAll}
+                  onFormat={formatPicked}
+                  onFill={fillPicked}
+                  onAddRow={rowTools.addBelow}
+                  onToggleDone={rowTools.toggleDone}
+                  onOpenRow={() => pickedRows[0] && setEditing({ kind: "row", rowId: pickedRows[0] })}
+                  onDeleteRows={rowTools.remove}
+                />
+              )}
               <div className={`screen-sheet ${mode === "sheet" ? "" : "hidden"}`}>
                 {narrow && (
                   <div className="no-print mb-2 flex items-center justify-between gap-2 text-xs text-muted">
@@ -1007,6 +1156,8 @@ ${update.status}`;
                   extras={printing ? undefined : extras}
                   onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell })}
                   onEditCell={(rowId, patch) => dispatch({ type: "updateRow", rowId, patch })}
+                  selected={readOnly ? undefined : selected}
+                  onSelectCell={selectCell}
                   onOpenSection={(sectionId) => setEditing({ kind: "section", sectionId })}
                   onAddRow={(sectionId) => startNewRow(sectionId)}
                 />

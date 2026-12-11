@@ -164,13 +164,17 @@ summary {
 
 .rich strong { font-weight: 700; }
 
+/* Lettering picked on the toolbar wins over the cell's usual look. */
+.fmt-color .rich { color: inherit; }
+.fmt-bold .rich { font-weight: inherit; }
+
 /* ---------- The sheet (table view) ---------- */
 
 /* fit: the page scrolls and the header row pins under the app bar (overflow: clip makes no scroll box).
    scroll: a narrow window, so the sheet scrolls in its own box, both ways. */
 .sheet-scroll.fit {
   overflow: clip;
-  --stick-top: calc(3.5rem + env(safe-area-inset-top));
+  --stick-top: calc(3.5rem + env(safe-area-inset-top) + var(--toolbar-h, 0px));
 }
 .sheet-scroll.scroll {
   overflow: auto;
@@ -390,6 +394,10 @@ td:hover .cell-tool,
 }
 .sheet-table td.editable:hover {
   box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--c-accent) 45%, transparent);
+}
+/* Cells picked for the toolbar. */
+.sheet-table tbody tr.task-row > td.cell.picked {
+  box-shadow: inset 0 0 0 2px var(--c-accent);
 }
 .sheet-table td.editing {
   box-shadow: inset 0 0 0 2px var(--c-accent);

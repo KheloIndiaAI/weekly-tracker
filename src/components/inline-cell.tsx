@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Bold, Maximize2, MessageSquarePlus, Paperclip } from "lucide-react";
+import { formatStyle } from "@/lib/cell-style";
 import type { FillCell, Row, RowFields } from "@/lib/sheet";
 import { toggleBold } from "./editors";
 import type { CellExtras, PopupKind } from "./use-cell-extras";
@@ -112,6 +113,7 @@ function TextCell({
         value={value}
         rows={1}
         aria-label="Cell text"
+        style={formatStyle(row.formats?.[cell])}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={onKeyDown}
         onBlur={commit}

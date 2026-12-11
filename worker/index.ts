@@ -383,8 +383,9 @@ async function patchWeek(req: Request, env: Env, user: User, pmu: PmuId, weekOf:
     const week = await getWeek(env, pmu, weekOf);
     if (!week) return fail("That week's sheet no longer exists.", 404);
     const now = new Date().toISOString();
+    // Changing only the lettering is not an update to the task.
     // Rows the PMU added or changed are stamped with the time, so the admin can see what moved and what has gone quiet.
-    const touched = new Set(parsed.data.ops.flatMap((op) => (op.type === "addRow" ? [op.row.id] : op.type === "updateRow" ? [op.rowId] : [])));
+    const touched = new Set(parsed.data.ops.flatMap((op) => (op.type === "addRow" ? [op.row.id] : op.type === "updateRow" && Object.keys(op.patch).some((key) => key !== "formats") ? [op.rowId] : [])));
     const sections = parsed.data.ops
       .reduce(applyOp, week.sections)
       .map((section) => ({ ...section, rows: section.rows.map((row) => (touched.has(row.id) ? { ...row, updatedAt: now } : row)) }));
