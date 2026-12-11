@@ -1,0 +1,9 @@
+{
+  // Forwards the old address, weekly-tracker.ir-module.workers.dev, to the app's new one.
+  // Not part of the GitHub deploy. If it ever changes: npx wrangler deploy --config redirect/wrangler.jsonc
+  "name": "weekly-tracker",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false
+}
