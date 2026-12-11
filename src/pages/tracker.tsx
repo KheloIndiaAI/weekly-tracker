@@ -57,7 +57,7 @@ import {
   type Week,
   groupTones,
 } from "@/lib/sheet";
-import { canEdit, PMUS, type PmuId, type User } from "@/lib/users";
+import { canEdit, isOwnLogin, PMUS, type PmuId, type User } from "@/lib/users";
 import { AddToSheet } from "@/components/add-to-sheet";
 import type { DraftRow, RowUpdate } from "@/lib/ai-rows";
 
@@ -143,7 +143,7 @@ export function TrackerPage({ pmu, user }: { pmu: PmuId; user: User }) {
   const readOnly = !editable || access === "view";
   const [comments, setComments] = useState<Comment[]>([]);
   // Private cell comments are the PMU login's own; documents are changed only while it is editing.
-  const extras = useCellExtras(pmu, week?.weekOf ?? null, { canNote: editable, canUpload: !readOnly });
+  const extras = useCellExtras(pmu, week?.weekOf ?? null, { canNote: isOwnLogin(user, pmu), canUpload: !readOnly });
 
   const weekRef = useRef(week);
   weekRef.current = week;
@@ -775,7 +775,7 @@ ${update.status}`;
           ) : (
             <span
               className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-raised px-3 text-sm font-medium text-muted"
-              title="The super admin views PMU sheets and can comment on them."
+              title="This login can read this sheet but not change it."
             >
               <Eye className="h-4 w-4" aria-hidden /> View only
             </span>

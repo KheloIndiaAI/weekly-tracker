@@ -66,8 +66,13 @@ export function canAccess(user: User, pmu: PmuId): boolean {
   return user.pmu === null || user.pmu === pmu;
 }
 
-/** Only a PMU's own login edits its sheets. The super admin views every PMU and can comment, but not edit. */
+/** Edits a PMU's sheets: its own login, and the super admin for every PMU. */
 export function canEdit(user: User, pmu: PmuId): boolean {
+  return user.pmu === null || user.pmu === pmu;
+}
+
+/** The PMU's own login only, for what is the team's alone: its private cell comments and its notifications. */
+export function isOwnLogin(user: User, pmu: PmuId): boolean {
   return user.pmu === pmu;
 }
 

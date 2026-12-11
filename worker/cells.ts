@@ -1,6 +1,6 @@
 // What is attached to single cells of a sheet.
 //  - Comments are private to the PMU's own login: the super admin is never sent them.
-//  - Documents are opened by anyone who can open the PMU, and added, replaced or deleted only by its own login.
+//  - Documents are opened by anyone who can open the PMU, and added, replaced or deleted by its own login or the super admin.
 import {
   cleanFileName,
   DOCUMENT_MAX_BYTES,
@@ -11,13 +11,14 @@ import {
   type CellNote,
 } from "../src/lib/cells";
 import { newId, type FillCell, type Section } from "../src/lib/sheet";
-import { canAccess, canEdit, isPmuId, type PmuId, type User } from "../src/lib/users";
+import { canAccess, canEdit, isOwnLogin, isPmuId, type PmuId, type User } from "../src/lib/users";
 import { cellNoteSchema, formatZodError } from "../src/lib/validation";
 import { body, fail, json } from "./http";
 
 /** The size of each stored piece of a file. In base64 it stays under D1's 2 MB limit for a value. */
 const PART_BYTES = 1_125_000;
-const OWNER_ONLY = "Only the PMU's own login can add or change cell comments and documents.";
+const OWNER_ONLY = "Only the PMU's own login can add or change cell comments.";
+const EDITORS_ONLY = "Only the PMU's own login and the super admin can add or change documents.";
 
 interface NoteRow {
   row_id: string;
@@ -249,7 +250,7 @@ export async function cellsRoute(
     if (!canAccess(user, pmu)) return fail("This login can't open that PMU.", 403);
     if (method === "GET") return sendDocument(db, pmu, id);
     if (method !== "PUT" && method !== "DELETE") return fail("Method not allowed", 405);
-    if (!canEdit(user, pmu)) return fail(OWNER_ONLY, 403);
+    if (!canEdit(user, pmu)) return fail(EDITORS_ONLY, 403);
     return method === "PUT" ? replaceDocument(req, db, pmu, id) : deleteDocument(db, pmu, id);
   }
 
@@ -259,9 +260,9 @@ export async function cellsRoute(
   if (!isPmuId(pmu)) return fail("No such PMU", 404);
   if (!canAccess(user, pmu)) return fail("This login can't open that PMU.", 403);
   if (!rowId) {
-    return method === "GET" ? listCells(db, pmu, weekOf, canEdit(user, pmu)) : fail("Method not allowed", 405);
+    return method === "GET" ? listCells(db, pmu, weekOf, isOwnLogin(user, pmu)) : fail("Method not allowed", 405);
   }
-  if (!canEdit(user, pmu)) return fail(OWNER_ONLY, 403);
+  if (kind === "note" ? !isOwnLogin(user, pmu) : !canEdit(user, pmu)) return fail(kind === "note" ? OWNER_ONLY : EDITORS_ONLY, 403);
   if (!isContentCell(cell)) return fail("Not found", 404);
   if (method !== (kind === "note" ? "PUT" : "POST")) return fail("Method not allowed", 405);
   const sections = await sectionsOf(pmu, weekOf);

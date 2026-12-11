@@ -4,7 +4,7 @@
 //    limited per network before the password is checked, and the error never says which part was wrong.
 //  - Sessions: a signed cookie (HMAC with the SESSION_SECRET secret) naming the user, HttpOnly, Secure,
 //    SameSite=Strict, valid for 30 days. Nothing is stored for it.
-//  - Access: the super admin opens all three PMUs read-only and can comment on rows; each PMU login opens and edits
+//  - Access: the super admin opens and edits all three PMUs and comments on rows; each PMU login opens and edits
 //    only its own. Checked on every call.
 //  - Requests that change anything must be same-origin JSON carrying the X-WT header (no cross-site forms).
 //  - Sheets: one D1 row per PMU per week. Saves carry a version number, so two people saving at once never
@@ -31,7 +31,7 @@ import { cellsRoute, removeWeekCells } from "./cells";
 import { body, fail, json } from "./http";
 import type { Cadence, Followup, FollowupLogEntry } from "../src/lib/tracking";
 import { createSessionToken, readSessionToken, SESSION_DAYS } from "../src/lib/session";
-import { ADMIN_COMMENT_NAME, canAccess, canEdit, findUserId, homePath, isPmuId, PMU_IDS, PMUS, USERS, type PmuId, type User } from "../src/lib/users";
+import { ADMIN_COMMENT_NAME, canAccess, canEdit, findUserId, homePath, isOwnLogin, isPmuId, PMU_IDS, PMUS, USERS, type PmuId, type User } from "../src/lib/users";
 import {
   rowCommentSchema,
   createWeekSchema,
@@ -588,7 +588,7 @@ async function priorityRoute(req: Request, env: Env, user: User, pmu: PmuId, row
   return json({ ok: true });
 }
 
-const READ_ONLY = "The super admin can view and comment on PMU sheets, but only the PMU's own login can edit them.";
+const READ_ONLY = "Only the PMU's own login and the super admin can edit this sheet.";
 const ADMIN_COMMENTS_ONLY = "Only the super admin writes in the Comments column.";
 
 async function api(req: Request, env: Env, url: URL): Promise<Response> {
@@ -633,7 +633,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     const [, pmu, action] = noticeMatch;
     if (!isPmuId(pmu)) return fail("No such PMU", 404);
     // Notifications are the PMU's own. The super admin has none, and can't clear these.
-    if (!canEdit(user, pmu)) return fail("Only the PMU's own login has these notifications.", 403);
+    if (!isOwnLogin(user, pmu)) return fail("Only the PMU's own login has these notifications.", 403);
     return notificationRoute(req, env, pmu, action);
   }
 

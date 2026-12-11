@@ -11,7 +11,7 @@ export interface CellNote {
   updatedAt: string;
 }
 
-/** A file attached to a cell. Everyone who can open the sheet can open it; only the PMU's login changes it. */
+/** A file attached to a cell. Everyone who can open the sheet can open it; the PMU's login and the super admin change it. */
 export interface CellDocument {
   id: string;
   rowId: string;
