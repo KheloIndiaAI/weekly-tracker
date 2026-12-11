@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { blankRow, type Week } from "./sheet";
-import { byUrgency, cadenceOf, followupLists, isDueForFollowup, nextAfterDone, sectionsOf, trackedItems, type Entry, type Followup } from "./tracking";
+import { byUrgency, cadenceOf, isDueForFollowup, nextAfterDone, sectionsOf, trackedItems, type Entry, type Followup } from "./tracking";
 
 const today = "2026-12-10";
 
@@ -39,26 +39,7 @@ describe("follow-up cadence", () => {
   });
 });
 
-describe("lists", () => {
-  it("puts due items on the daily or weekly list and the rest on up to date or paused", () => {
-    const rows = [
-      blankRow({ task: "weekly one" }),
-      blankRow({ task: "daily one" }),
-      blankRow({ task: "done", highlight: "green" }),
-      blankRow({ task: "handled today" }),
-      blankRow({ task: "paused" }),
-      blankRow({ task: "weekly two" }),
-    ];
-    const lists = followupLists(
-      items(rows, [follow(rows[1].id, { cadence: "daily" }), follow(rows[3].id, { lastAt: "2026-12-10T04:00:00Z" }), follow(rows[4].id, { cadence: "off" })]),
-      today
-    );
-    expect(lists.daily.map((i) => i.title)).toEqual(["daily one"]);
-    expect(lists.weekly.map((i) => i.title)).toEqual(["weekly one", "weekly two"]);
-    expect(lists.upToDate.map((i) => i.title)).toEqual(["handled today"]);
-    expect(lists.paused.map((i) => i.title)).toEqual(["paused"]);
-  });
-
+describe("order", () => {
   it("orders open items first, by the admin's next follow-up date, then in sheet order", () => {
     const rows = [blankRow({ task: "done", highlight: "green" }), blankRow({ task: "later" }), blankRow({ task: "plain" }), blankRow({ task: "sooner" })];
     const follows = [follow(rows[1].id, { nextOn: "2026-12-20" }), follow(rows[3].id, { nextOn: "2026-12-12" })];

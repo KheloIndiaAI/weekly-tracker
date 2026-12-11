@@ -5,7 +5,7 @@ import type { Priority } from "./priorities";
 import { setPriority, usePriorityRows } from "./priority-data";
 import type { Week } from "./sheet";
 import type { PmuId } from "./users";
-import { followupLists, trackedItems, type Entry, type Followup, type TrackedItem } from "./tracking";
+import { trackedItems, type Entry, type Followup, type TrackedItem } from "./tracking";
 
 /**
  * Everything the super admin's pages show: the latest sheet of each PMU and the admin's follow-up settings.
@@ -48,7 +48,6 @@ export function useAdminData() {
 
   const today = todayISO();
   const items = useMemo<TrackedItem[]>(() => (data ? trackedItems(data.entries, data.followups) : []), [data]);
-  const lists = useMemo(() => followupLists(items, today), [items, today]);
   /** Keys of the items starred for today. A finished item is never one. */
   const starred = useMemo(() => {
     const marks = new Set((data?.priorities ?? []).map((p) => `${p.pmu}:${p.rowId}`));
@@ -73,7 +72,7 @@ export function useAdminData() {
     [starred, refresh]
   );
 
-  return { entries: data?.entries ?? null, followups: data?.followups ?? [], items, lists, starred, toggleStar, today, loadedAt, failed, refresh, saveFollowup };
+  return { entries: data?.entries ?? null, followups: data?.followups ?? [], items, starred, toggleStar, today, loadedAt, failed, refresh, saveFollowup };
 }
 
 export type AdminData = ReturnType<typeof useAdminData>;

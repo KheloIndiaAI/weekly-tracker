@@ -103,7 +103,7 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
             <li>Open items are followed up weekly, or daily when the admin sets them to daily.</li>
             <li>An open item with no update for {STALE_DAYS} days or more is flagged. Saving a change to it clears the flag.</li>
             <li>Each item shows when the admin last followed it up, when they will next, and what they noted.</li>
-            <li>A row marked done (green or status Done) leaves the follow-up lists.</li>
+            <li>A row marked done (green or status Done) is no longer followed up.</li>
           </ul>
         </aside>
       )}

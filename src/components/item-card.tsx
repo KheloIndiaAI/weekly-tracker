@@ -1,4 +1,4 @@
-import { CalendarClock, Check, ChevronRight, ExternalLink } from "lucide-react";
+import { CalendarClock, ChevronRight, ExternalLink } from "lucide-react";
 import { formatDay, relativeTime } from "@/lib/dates";
 import { navigate } from "@/lib/router";
 import { cadenceOf, daysSinceUpdate, nextFollowup, type TrackedItem } from "@/lib/tracking";
@@ -93,7 +93,6 @@ export function ItemCard({
   item,
   today,
   onOpen,
-  onFollowedUp,
   showSection = true,
   forPmu = false,
   star,
@@ -102,8 +101,6 @@ export function ItemCard({
   item: TrackedItem;
   today: string;
   onOpen: () => void;
-  /** When given, the card has a one-tap "Followed up" button. */
-  onFollowedUp?: () => void;
   showSection?: boolean;
   /** Shown to a PMU: what the admin sees of the item, without the admin's own follow-up notes and buttons. */
   forPmu?: boolean;
@@ -159,11 +156,6 @@ export function ItemCard({
       <FollowupNote item={item} forPmu={forPmu} />
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {onFollowedUp && (
-          <button type="button" className={`${btn.primary} min-h-10 px-3 text-sm`} onClick={onFollowedUp}>
-            <Check className="h-4 w-4" aria-hidden /> Followed up
-          </button>
-        )}
         {!forPmu && (
           <button type="button" className={`${btn.secondary} min-h-10 px-3 text-sm`} onClick={onOpen}>
             <CalendarClock className="h-4 w-4" aria-hidden /> Follow-up

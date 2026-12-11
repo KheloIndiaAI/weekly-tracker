@@ -148,8 +148,8 @@ export function FollowupSheet({
             {choice === "auto"
               ? `Auto means ${auto}.`
               : choice === "off"
-                ? "It stays off both lists until you turn it back on."
-                : `It comes up on the ${choice} list.`}
+                ? "It isn't followed up until you turn it back on."
+                : `It is followed up ${choice === "daily" ? "every day" : "every week"}.`}
           </p>
         </div>
 

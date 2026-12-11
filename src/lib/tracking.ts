@@ -1,5 +1,5 @@
 // Tracking for the super admin: every item on the PMUs' latest sheets, with who last touched it, and when it
-// is next to be followed up. Daily and weekly follow-up lists come from here.
+// is next to be followed up. The admin's pages are built from this.
 import { addDays, daysBetween } from "./dates";
 import { isDone, type Row, type Section, type Week } from "./sheet";
 import { PMU_IDS, PMUS, type Layout, type PmuId } from "./users";
@@ -134,29 +134,6 @@ export function byUrgency(a: TrackedItem, b: TrackedItem): number {
     PMU_RANK[a.pmu] - PMU_RANK[b.pmu] ||
     a.serial - b.serial
   );
-}
-
-export interface FollowupLists {
-  /** On today's list: due for a daily follow-up. */
-  daily: TrackedItem[];
-  /** Due for a weekly follow-up. */
-  weekly: TrackedItem[];
-  /** Followed up already, with nothing due yet. */
-  upToDate: TrackedItem[];
-  paused: TrackedItem[];
-}
-
-export function followupLists(items: TrackedItem[], today: string): FollowupLists {
-  const lists: FollowupLists = { daily: [], weekly: [], upToDate: [], paused: [] };
-  for (const item of items) {
-    if (item.done) continue;
-    const cadence = cadenceOf(item);
-    if (cadence === "off") lists.paused.push(item);
-    else if (isDueForFollowup(item, today)) (cadence === "daily" ? lists.daily : lists.weekly).push(item);
-    else lists.upToDate.push(item);
-  }
-  for (const list of Object.values(lists)) list.sort(byUrgency);
-  return lists;
 }
 
 /** Days since the PMU last saved a change to the item, or null when that isn't known. */
