@@ -72,6 +72,22 @@ function Tool({
   );
 }
 
+/** A− or A+ for the whole sheet. */
+function AllCells({ change, onClick }: { change: 1 | -1; onClick: (change: 1 | -1) => void }) {
+  const label = `${change > 0 ? "Larger" : "Smaller"} text in all cells`;
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      className="inline-flex h-9 w-8 shrink-0 items-center justify-center rounded-md text-sm font-semibold text-ink transition-colors hover:bg-raised"
+      onClick={() => onClick(change)}
+    >
+      {change > 0 ? "A+" : "A−"}
+    </button>
+  );
+}
+
 const Group = ({ children }: { children: ReactNode }) => <div className="mr-1 flex shrink-0 items-center gap-0.5 border-r border-line pr-1">{children}</div>;
 
 export function SheetToolbar({
@@ -82,6 +98,7 @@ export function SheetToolbar({
   onUndo,
   onRedo,
   onSelectAll,
+  onResizeAll,
   onFormat,
   onFill,
   onAddRow,
@@ -98,6 +115,8 @@ export function SheetToolbar({
   onUndo: () => void;
   onRedo: () => void;
   onSelectAll: () => void;
+  /** Makes the text of every cell on the sheet one size larger or smaller, whatever is picked. */
+  onResizeAll: (change: 1 | -1) => void;
   /** Gives each picked cell a new format made from its old one. */
   onFormat: (change: (format: CellFormat) => CellFormat) => void;
   onFill: (fill: Highlight) => void;
@@ -177,6 +196,11 @@ export function SheetToolbar({
             ))}
           </select>
           <Tool icon={Plus} label="Larger text" disabled={off} onClick={() => onFormat((f) => ({ ...f, size: stepSize(f.size ?? BASE_SIZE, 1) }))} />
+        </Group>
+        <Group>
+          <span className="shrink-0 pl-1 text-xs font-medium text-muted">All cells</span>
+          <AllCells change={-1} onClick={onResizeAll} />
+          <AllCells change={1} onClick={onResizeAll} />
         </Group>
         <Group>
           <Tool icon={Bold} label="Bold" disabled={off} pressed={bold} onClick={() => onFormat((f) => ({ ...f, bold: !bold }))} />

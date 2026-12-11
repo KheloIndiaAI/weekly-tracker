@@ -42,6 +42,7 @@ import { isResponsible, officersOf, UNASSIGNED } from "@/lib/officers";
 import { setPriority, usePriorityRows } from "@/lib/priority-data";
 import {
   applyOp,
+  BASE_SIZE,
   blankRow,
   findRow,
   invertOps,
@@ -50,6 +51,7 @@ import {
   newId,
   SECTION_NAME,
   serials,
+  stepSize,
   weekStats,
   type CellFormat,
   type CellFormats,
@@ -707,6 +709,26 @@ ${update.status}`;
       }
       return { formats };
     });
+  /** One size up or down for every cell on the sheet, each from its own size, so differences are kept. */
+  const resizeAll = (change: 1 | -1) =>
+    dispatch(
+      ...sectionsOf()
+        .flatMap((s) => s.rows)
+        .flatMap((row): Op[] => {
+          const formats: CellFormats = { ...row.formats };
+          let changed = false;
+          for (const cell of cellKeys) {
+            const { size = BASE_SIZE, ...rest } = formats[cell] ?? {};
+            const next = stepSize(size, change);
+            if (next === size) continue;
+            changed = true;
+            const format: CellFormat = next === BASE_SIZE ? rest : { ...rest, size: next };
+            if (Object.keys(format).length) formats[cell] = format;
+            else delete formats[cell];
+          }
+          return changed ? [{ type: "updateRow", rowId: row.id, patch: { formats } }] : [];
+        })
+    );
   const fillPicked = (fill: Highlight) => changePicked((row, cells) => ({ fills: { ...row.fills, ...Object.fromEntries(cells.map((cell) => [cell, fill])) } }));
 
   const rowTools = {
@@ -1106,6 +1128,7 @@ ${update.status}`;
                   onUndo={() => travel("undo")}
                   onRedo={() => travel("redo")}
                   onSelectAll={selectAll}
+                  onResizeAll={resizeAll}
                   onFormat={formatPicked}
                   onFill={fillPicked}
                   onAddRow={rowTools.addBelow}
