@@ -16,6 +16,7 @@ import {
   Eraser,
   Eye,
   FileDown,
+  FileText,
   FileUp,
   FolderPlus,
   LayoutGrid,
@@ -58,6 +59,7 @@ import { indexComments, type Comment } from "@/lib/comments";
 import { download } from "@/lib/download";
 import { addDays, daysBetween, mondayOf, relativeTime, todayISO, uploadWeek, weekRange } from "@/lib/dates";
 import { exportFileName, exportWorkbook } from "@/lib/excel";
+import { exportPdf, pdfFileName } from "@/lib/pdf-export";
 import { IMPORT_ACCEPT, importFiles } from "@/lib/import-file";
 import type { ImportResult } from "@/lib/import-rows";
 import { setQuery, useSearch } from "@/lib/router";
@@ -1005,6 +1007,15 @@ ${update.status}`;
     }
   };
 
+  const exportPdfFile = async () => {
+    if (!week) return;
+    try {
+      download(await exportPdf({ ...week, sections: shown }, officerName), pdfFileName(week));
+    } catch (err) {
+      fail(err);
+    }
+  };
+
   const exportSlides = async () => {
     if (!week) return;
     try {
@@ -1234,8 +1245,11 @@ ${update.status}`;
                 <MenuItem icon={<Presentation />} disabled={visibleCount === 0} onClick={() => (close(), void exportSlides())}>
                   Download as PowerPoint
                 </MenuItem>
+                <MenuItem icon={<FileText />} disabled={!week} onClick={() => (close(), void exportPdfFile())}>
+                  Download as PDF
+                </MenuItem>
                 <MenuItem icon={<Printer />} disabled={!week} onClick={() => (close(), setTimeout(() => window.print(), 50))}>
-                  Print / save as PDF
+                  Print
                 </MenuItem>
                 {!readOnly && (
                   <>
