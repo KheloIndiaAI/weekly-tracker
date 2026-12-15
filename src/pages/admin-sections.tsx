@@ -21,7 +21,7 @@ const FILTERS: { id: Filter; label: string; keep: (item: TrackedItem, today: str
   { id: "done", label: "Done", keep: (i) => i.done },
 ];
 
-const clamp = "line-clamp-4 whitespace-pre-line";
+const clamp = "whitespace-pre-line break-words";
 const plain = (text: string) => text.replace(/\*\*/g, "");
 
 export type SectionsData = {
@@ -135,10 +135,10 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
                   setPicked(s.key);
                   setQuery("s", s.key);
                 }}
-                className="-mb-px inline-flex min-h-11 max-w-64 shrink-0 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-medium text-muted transition-colors hover:text-ink aria-selected:border-accent aria-selected:text-ink"
+                className="-mb-px inline-flex min-h-11 shrink-0 whitespace-nowrap items-center gap-2 border-b-2 border-transparent px-3 text-sm font-medium text-muted transition-colors hover:text-ink aria-selected:border-accent aria-selected:text-ink"
               >
                 <PmuBadge pmu={s.pmu} size="sm" />
-                <span className="truncate">{s.section}</span>
+                <span>{s.section}</span>
                 <span className="rounded-full bg-raised px-1.5 text-xs leading-5 tabular-nums">{s.total}</span>
               </button>
             ))}
@@ -242,7 +242,7 @@ export function SectionsPage({ data, mode = "admin" }: { data: SectionsData; mod
                           <button type="button" className="text-left font-medium hover:underline" onClick={() => openRow(item.key)}>
                             {item.title || "(untitled)"}
                           </button>
-                          {item.detail && <p className="mt-0.5 line-clamp-3 text-xs text-muted">{item.detail}</p>}
+                          {item.detail && <p className="mt-0.5 break-words text-xs text-muted">{item.detail}</p>}
                         </td>
                         {tracker && <td className="px-3 py-3 text-xs text-muted">{item.responsibility}</td>}
                         <td className="px-3 py-3">

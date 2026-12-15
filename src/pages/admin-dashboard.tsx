@@ -61,12 +61,12 @@ export function DashboardPage({ data }: AdminPageProps) {
                     <button type="button" onClick={() => setOpen(item.key)} className="flex min-w-0 flex-1 items-start gap-3 py-3 pr-1.5 text-left">
                       <PmuBadge pmu={item.pmu} size="sm" />
                       <span className="min-w-0 flex-1">
-                        <span className="line-clamp-3 font-medium">{item.title || "(untitled)"}</span>
+                        <span className="block break-words font-medium">{item.title || "(untitled)"}</span>
                         <span className="mt-0.5 block text-xs text-muted">
                           {PMUS[item.pmu].name} · {item.section}
                           {teamStarred.has(item.key) && " · Starred by the team"}
                         </span>
-                        {item.status && <span className="mt-0.5 line-clamp-2 text-xs text-muted">{item.status.replace(/\*\*/g, "")}</span>}
+                        {item.status && <span className="mt-0.5 block break-words text-xs text-muted">{item.status.replace(/\*\*/g, "")}</span>}
                       </span>
                     </button>
                   </div>

@@ -94,7 +94,7 @@ function NoticeList({
   }, [notices, onSeen]);
 
   return (
-    <div className="w-[min(21rem,calc(100vw-7rem))]">
+    <div className="w-[min(21rem,calc(100vw-2rem))]">
       <div className="flex min-h-9 items-center justify-between gap-2 px-3 pb-1">
         <p className="text-xs font-semibold uppercase tracking-wide text-muted">Notifications</p>
         {notices.length > 0 && (
@@ -126,9 +126,9 @@ function NoticeList({
                       {noticeLabel(notice)}
                       {fresh.has(notice.id) && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" role="img" aria-label="New" />}
                     </span>
-                    <span className="line-clamp-2 text-sm font-medium text-ink">{notice.title || "(untitled)"}</span>
-                    {notice.body && <span className="mt-0.5 line-clamp-2 text-sm text-muted">“{notice.body}”</span>}
-                    <span className="mt-0.5 block truncate text-xs text-muted">
+                    <span className="block break-words text-sm font-medium text-ink">{notice.title || "(untitled)"}</span>
+                    {notice.body && <span className="mt-0.5 block break-words text-sm text-muted">“{notice.body}”</span>}
+                    <span className="mt-0.5 block break-words text-xs text-muted">
                       {notice.group} · {relativeTime(notice.createdAt)}
                     </span>
                   </span>

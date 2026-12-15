@@ -71,7 +71,7 @@ export function CommentCell({
 
   if (draft !== null) {
     return (
-      <div>
+      <div className="comment-editor">
         <textarea
           autoFocus
           value={draft}
@@ -115,10 +115,10 @@ export function CommentCell({
 
   if (latest) {
     return (
-      <div>
+      <div className="comment-view">
         {box(text, text, "whitespace-pre-wrap break-words text-[13px] leading-snug text-ink")}
         <div className="mt-1 flex items-center gap-0.5 text-[11px] text-muted">
-          <span className="min-w-0 flex-1 truncate">
+          <span className="min-w-0 flex-1 break-words">
             {latest.author} · {relativeTime(latest.createdAt)}
           </span>
           <span className="no-print inline-flex">
@@ -144,8 +144,8 @@ export function CommentCell({
 
   if (settled) {
     return (
-      <div>
-        {box(settled.body, "", "line-clamp-2 break-words text-[13px] leading-snug text-muted")}
+      <div className="comment-view">
+        {box(settled.body, "", "break-words text-[13px] leading-snug text-muted")}
         <div className="mt-1 flex items-center gap-0.5 text-[11px] text-muted">
           <span className="inline-flex min-w-0 flex-1 items-center gap-1">
             <Check className="h-3.5 w-3.5 shrink-0 text-good" aria-hidden /> {/* Wraps in a narrow column, so who resolved it is never cut off. */}

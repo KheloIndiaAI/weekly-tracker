@@ -75,7 +75,7 @@ export function Shell({
         <div className="mx-auto flex h-14 max-w-[1800px] items-center gap-3 px-3 sm:px-5">
           <Link href={links[0].href} className="flex shrink-0 items-center gap-2.5 whitespace-nowrap font-semibold">
             <Logo className="h-8 w-8" />
-            <span className="hidden sm:inline">Activity Tracker</span>
+            <span className="hidden sm:max-md:inline lg:inline">Activity Tracker</span>
           </Link>
 
           {showTabs && (

@@ -146,13 +146,6 @@ async function listComments(env: Env, pmu: PmuId, weekOf: string): Promise<Comme
   return results.map(toComment);
 }
 
-async function openCommentCount(env: Env, pmu: PmuId, weekOf: string): Promise<number> {
-  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM comments WHERE pmu = ? AND week_of = ? AND author_id = ? AND resolved_at IS NULL")
-    .bind(pmu, weekOf, USERS.admin.id)
-    .first<{ n: number }>();
-  return row?.n ?? 0;
-}
-
 interface PriorityRow {
   pmu: string;
   row_id: string;
@@ -334,12 +327,7 @@ async function overview(env: Env, user: User): Promise<Response> {
   const entries = await Promise.all(
     PMU_IDS.map(async (pmu) => {
       const weeks = await listWeeks(env, pmu);
-      return {
-        pmu,
-        weekCount: weeks.length,
-        latest: weeks[0] ? await getWeek(env, pmu, weeks[0]) : null,
-        openComments: weeks[0] ? await openCommentCount(env, pmu, weeks[0]) : 0,
-      };
+      return { pmu, weekCount: weeks.length, latest: weeks[0] ? await getWeek(env, pmu, weeks[0]) : null };
     })
   );
   const priorities = (await listPriorities(env)).map(toPriority);

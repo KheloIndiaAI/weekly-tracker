@@ -113,7 +113,7 @@ export function ItemCard({
     <article className="rounded-2xl border border-line bg-surface p-3.5 shadow-sm sm:p-4">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <PmuBadge pmu={item.pmu} size="sm" />
-        <span className="min-w-0 truncate text-xs text-muted">
+        <span className="min-w-0 break-words text-xs text-muted">
           {PMUS[item.pmu].name}
           {showSection ? ` · ${item.section}` : ""}
         </span>
@@ -127,7 +127,7 @@ export function ItemCard({
 
       <button type="button" onClick={onOpen} className="mt-2 block w-full text-left">
         <p className="font-semibold leading-snug">{item.title || "(untitled)"}</p>
-        {item.detail && <p className="mt-0.5 line-clamp-2 text-sm text-muted">{item.detail}</p>}
+        {item.detail && <p className="mt-0.5 break-words text-sm text-muted">{item.detail}</p>}
         {item.responsibility && <p className="mt-0.5 text-xs text-muted">{item.responsibility}</p>}
       </button>
 
@@ -136,13 +136,13 @@ export function ItemCard({
           {item.status && (
             <div className="rounded-lg bg-raised/70 px-2.5 py-1.5">
               <dt className="text-[11px] font-semibold uppercase tracking-wide text-muted">Status</dt>
-              <dd className="line-clamp-3 whitespace-pre-line">{item.status.replace(/\*\*/g, "")}</dd>
+              <dd className="whitespace-pre-line break-words">{item.status.replace(/\*\*/g, "")}</dd>
             </div>
           )}
           {item.nextSteps && (
             <div className="rounded-lg bg-raised/70 px-2.5 py-1.5">
               <dt className="text-[11px] font-semibold uppercase tracking-wide text-muted">Next steps</dt>
-              <dd className="line-clamp-3 whitespace-pre-line">{item.nextSteps.replace(/\*\*/g, "")}</dd>
+              <dd className="whitespace-pre-line break-words">{item.nextSteps.replace(/\*\*/g, "")}</dd>
             </div>
           )}
         </dl>

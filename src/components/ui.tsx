@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Check, X } from "lucide-react";
 import { PMUS, type PmuId } from "@/lib/users";
 
@@ -157,6 +157,16 @@ export function Menu({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+
+  // A menu whose button is near the middle of a phone's screen would hang off one side, so it is slid back on.
+  useLayoutEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    const { left, right } = element.getBoundingClientRect();
+    const shift = left < 8 ? 8 - left : Math.min(0, document.documentElement.clientWidth - 8 - right);
+    if (shift) element.style.translate = `${shift}px 0`;
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -182,6 +192,7 @@ export function Menu({
       </button>
       {open && (
         <div
+          ref={panel}
           role="menu"
           className={`animate-rise absolute z-40 mt-1.5 min-w-56 rounded-xl border border-line bg-surface p-1.5 shadow-xl ${
             align === "right" ? "right-0" : "left-0"

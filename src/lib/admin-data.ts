@@ -97,7 +97,7 @@ export function usePmuTracking(pmu: PmuId, active: boolean) {
         api<{ dates: Pick<Followup, "rowId" | "cadence" | "nextOn" | "lastAt" | "note" | "history">[] }>(`/api/pmus/${pmu}/followups`),
       ]);
       setFollows(dates.map((d) => ({ ...d, pmu, lastBy: null })));
-      setEntry({ pmu, weekCount: weeks.length, latest, openComments: 0 });
+      setEntry({ pmu, weekCount: weeks.length, latest });
       setFailed(null);
     } catch (err) {
       setFailed(err instanceof Error ? err : new Error("Couldn't load your sheet."));
@@ -119,9 +119,10 @@ export function usePmuTracking(pmu: PmuId, active: boolean) {
   const today = todayISO();
   const items = useMemo<TrackedItem[]>(() => (entry ? trackedItems([entry], follows) : []), [entry, follows]);
   const { rowIds } = usePriorityRows(pmu, active);
+  const priorities = useMemo(() => new Set(rowIds), [rowIds]);
   const starred = useMemo(() => {
     const marks = new Set(rowIds);
     return new Set(items.filter((i) => !i.done && marks.has(i.rowId)).map((i) => i.key));
   }, [rowIds, items]);
-  return { items, starred, today, loaded: entry !== null, failed };
+  return { items, starred, today, loaded: entry !== null, failed, week: entry?.latest ?? null, priorities };
 }

@@ -404,7 +404,67 @@ td:hover .cell-tool,
   vertical-align: top;
 }
 .sheet-table td.row-handle {
+  cursor: grab;
+}
+/* A row's number and its checkbox share one spot. The box is only see-through until wanted, so the keyboard can still reach it.
+   It shows for keyboard focus only: a box that has just been clicked keeps the focus, and would otherwise stay. */
+.sheet-table .row-no {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+}
+.sheet-table .row-no > * {
+  grid-area: 1 / 1;
+}
+.sheet-table .row-check {
+  display: inline-flex;
+  padding: 3px;
   cursor: pointer;
+  opacity: 0;
+}
+.sheet-table .row-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--c-accent);
+  cursor: pointer;
+}
+@media screen and (hover: hover) {
+  .sheet-table tr:hover .row-check,
+  .sheet-table tr.row-picked .row-check,
+  .sheet-table .row-no.picking .row-check,
+  .sheet-table .row-no:has(:focus-visible) .row-check {
+    opacity: 1;
+  }
+  .sheet-table tr:hover .row-no > .row-text,
+  .sheet-table tr.row-picked .row-no > .row-text,
+  .sheet-table .row-no.picking > .row-text,
+  .sheet-table .row-no:has(:focus-visible) > .row-text {
+    visibility: hidden;
+  }
+}
+/* Touch screens can't point at a row, so both show, one above the other. */
+@media (hover: none) {
+  .sheet-table .row-no > * {
+    grid-area: auto;
+  }
+  .sheet-table .row-check {
+    opacity: 1;
+  }
+}
+/* Whole rows picked by their checkboxes. */
+.sheet-table tbody tr.task-row.row-picked > td {
+  box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--c-accent) 16%, transparent);
+}
+.sheet-table tbody tr.task-row.row-picked > td.row-handle {
+  color: var(--c-accent-ink);
+  font-weight: 700;
+}
+/* Where dragged rows would land. */
+.sheet-table tbody tr.drop-before > td {
+  box-shadow: inset 0 3px 0 var(--c-accent);
+}
+.sheet-table tbody tr.drop-after > td {
+  box-shadow: inset 0 -3px 0 var(--c-accent);
 }
 .sheet-table .row-handle-icon {
   opacity: 0;
@@ -618,5 +678,473 @@ dialog.sheet[open] {
   * {
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
+  }
+}
+
+/* ---------- Slides ---------- */
+
+/* A slide wears the sheet's colours, in either theme, with its group's colour as the sheet has it. Its text is sized by
+   the slide's own width, so a thumbnail, the editor and the full screen all look alike. */
+.slide {
+  --edge: var(--tone, var(--c-accent));
+  container-type: inline-size;
+  position: relative;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--c-grid);
+  border-radius: 6px;
+  background: var(--c-surface);
+  color: var(--c-ink);
+  line-height: 1.3;
+  text-align: left;
+}
+.slide-stripe {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1.3%;
+  background: var(--edge);
+}
+.slide-part {
+  position: absolute;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.slide-title {
+  padding-inline: 4%;
+  border-bottom: 0.22cqw solid var(--edge);
+  background: color-mix(in srgb, var(--edge) 24%, var(--c-surface));
+  color: color-mix(in srgb, var(--edge) 40%, var(--c-ink));
+  align-content: safe center;
+  font-size: calc(3.4cqw * var(--fit, 1));
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+}
+.slide-arrow {
+  font-size: 2.3cqw;
+}
+.slide-sub {
+  font-size: calc(2.2cqw * var(--fit, 1));
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+.slide-marks {
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: 1cqw;
+  font-size: 1.7cqw;
+  font-weight: 600;
+}
+.slide-star,
+.slide-done {
+  border-radius: 99cqw;
+  padding: 0.3cqw 1.2cqw;
+  white-space: nowrap;
+}
+.slide-star {
+  background: var(--c-warn-soft);
+  color: var(--c-warn);
+}
+.slide-done {
+  background: var(--c-good-soft);
+  color: var(--c-good);
+}
+/* A column's name sits on its box as the sheet's header row sits on its columns. */
+.slide-heading {
+  align-content: center;
+  border-radius: 1cqw 1cqw 0 0;
+  padding-inline: 1.4cqw;
+  background: var(--c-head);
+  color: var(--c-on-head);
+  font-size: 1.8cqw;
+  font-weight: 700;
+}
+.slide.activity .slide-heading {
+  background: var(--c-head-activity);
+}
+.slide-box {
+  border: 0.22cqw solid var(--c-grid);
+  border-bottom: 0.45cqw solid var(--edge);
+  border-radius: 0 0 1cqw 1cqw;
+  padding: 1.2cqw 1.4cqw;
+  font-size: calc(1.85cqw * var(--fit, 1));
+  white-space: pre-wrap;
+}
+/* A text too long even when shrunk can still be scrolled to. */
+.slide-box,
+.slide-sub {
+  overflow-y: auto;
+}
+.slide-comment {
+  display: flex;
+  gap: 1cqw;
+  overflow: auto;
+  border: 0.22cqw solid var(--c-grid);
+  border-left: 0.6cqw solid var(--edge);
+  border-radius: 1cqw;
+  padding: 0.6cqw 1.4cqw;
+  font-size: 1.85cqw;
+}
+.slide-comment > div {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+/* A long comment scrolls; who wrote it and its buttons stay in sight beside it, however small the slide. */
+.slide-comment .comment-view {
+  display: flex;
+  max-height: 100%;
+  min-height: 0;
+  align-items: flex-start;
+  gap: 8px;
+}
+/* The comment is lettered like its label and starts on the same line. A button would otherwise centre its text. */
+.slide-comment .comment-view > :first-child {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-self: stretch;
+  overflow: auto;
+  font-size: inherit;
+  line-height: inherit;
+}
+/* Who wrote it, and its buttons, are centred on that first line too. */
+.slide-comment .comment-view > :last-child {
+  height: 1.3em;
+  flex-shrink: 0;
+  margin: 0;
+  font-size: max(11px, 0.75em);
+}
+/* While a comment is being written the bar grows upward to hold the box and its Save, however small the slide. */
+.slide-comment:has(textarea) {
+  top: auto !important;
+  height: auto !important;
+  bottom: 6.5%;
+  min-height: 16.5%;
+  max-height: 92%;
+  z-index: 2;
+  background: var(--c-surface);
+}
+.slide-comment .comment-editor {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.slide-comment:has(textarea) .slide-comment-label {
+  padding-top: 4px;
+}
+.slide-comment .comment-editor textarea {
+  font-size: max(13px, 1.85cqw);
+  line-height: 1.3;
+  min-width: 0;
+  flex: 1;
+  max-height: 6.5em;
+}
+.slide-comment .comment-editor > div {
+  margin: 0;
+}
+/* On a small slide the comment itself matters more than who wrote it and when. */
+@container (max-width: 640px) {
+  .slide-comment .comment-view > :last-child > .truncate {
+    display: none;
+  }
+}
+.slide-comment-label {
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--edge) 45%, var(--c-ink));
+  font-weight: 600;
+}
+.slide-resolved {
+  color: var(--c-good);
+}
+.slide-foot {
+  color: var(--c-muted);
+  font-size: 1.4cqw;
+}
+/* A phone held upright: the same parts one under another, lettered to be read. */
+.slide.stacked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  aspect-ratio: auto;
+  padding: 0 10px 10px;
+}
+.slide.stacked .slide-part {
+  position: relative;
+  top: auto !important;
+  left: auto !important;
+  width: auto !important;
+  height: auto !important;
+}
+.slide.stacked .slide-stripe,
+.slide.stacked .slide-arrow {
+  display: none;
+}
+.slide.stacked .slide-title {
+  margin: 0 -10px;
+  border-top: 4px solid var(--edge);
+  border-bottom-width: 2px;
+  padding: 10px 12px;
+  font-size: 17px;
+}
+.slide.stacked .slide-sub {
+  display: flex;
+  gap: 6px;
+  min-height: 24px;
+  font-size: 15px;
+}
+.slide.stacked .slide-sub::before {
+  content: "\21D2";
+}
+.slide.stacked .slide-marks {
+  justify-content: flex-start;
+  font-size: 12px;
+}
+.slide.stacked .slide-marks:empty {
+  display: none;
+}
+.slide.stacked .slide-heading {
+  border-radius: 8px 8px 0 0;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.slide.stacked .slide-box,
+.slide.stacked .slide-box.slide-has-docs {
+  min-height: 44px;
+  border-width: 1px 1px 3px;
+  border-radius: 0 0 8px 8px;
+  padding: 8px 10px;
+  font-size: 14px;
+}
+.slide.stacked .slide-comment {
+  flex-direction: column;
+  gap: 4px;
+  overflow: visible;
+  min-height: 0;
+  max-height: none;
+  border-width: 1px 1px 1px 4px;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 14px;
+}
+.slide.stacked .slide-comment .comment-view {
+  flex-direction: column;
+  align-items: stretch;
+}
+.slide.stacked .slide-comment .comment-view > :last-child {
+  height: auto;
+  font-size: 12px;
+}
+.slide.stacked .slide-comment .comment-view > :last-child > .truncate {
+  display: block;
+}
+.slide.stacked .comment-blank {
+  min-height: 44px;
+}
+.slide.stacked .slide-foot {
+  font-size: 11px;
+}
+/* The number is already between Previous and Next. */
+.slide.stacked .slide-num {
+  display: none;
+}
+/* A cell's paperclip on the slide. */
+.slide-doc {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  border-radius: 0.6em;
+  background: var(--c-accent-soft);
+  padding: 0.1em 0.5em;
+  color: var(--c-accent-ink);
+  font-size: 1.5cqw;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.slide-doc svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+.slide-doc-box {
+  position: absolute;
+  z-index: 1;
+}
+/* Attaching the first file is offered when the pointer is on the box, as on the sheet. */
+.slide-doc-add {
+  background: var(--c-surface);
+  color: var(--c-muted);
+  box-shadow: 0 0 0 1px var(--c-line);
+  opacity: 0;
+}
+.slide-doc-add:focus-visible,
+.slide-col:hover .slide-doc-add,
+.slide-sub:hover ~ .slide-marks .slide-doc-add,
+.slide-marks:hover .slide-doc-add {
+  opacity: 1;
+}
+@media (hover: none) {
+  .slide-doc-add {
+    opacity: 0.75;
+  }
+}
+/* Room under the text for the paperclip. */
+.slide-box.slide-has-docs {
+  padding-bottom: 3cqw;
+}
+/* Stacked, the paperclip sits in its box's heading, clear of the text. */
+.slide.stacked .slide-col {
+  position: relative;
+}
+.slide.stacked .slide-doc {
+  font-size: 13px;
+}
+.slide.stacked .slide-doc-box {
+  top: 3px;
+  right: 6px !important;
+  bottom: auto !important;
+}
+/* Two lines of a long heading being renamed have to fit the band. */
+.slide-title .slide-input {
+  overflow: hidden auto;
+  font-size: 0.85em;
+  line-height: 1.15;
+}
+/* A stacked slide's boxes take their height from the text, so the editor does too. */
+.slide.stacked .slide-input {
+  min-height: 3lh;
+  field-sizing: content;
+}
+/* The whole of a box is its button, so its own text stays ordinary text. */
+.slide-edit {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border-radius: inherit;
+  cursor: text;
+}
+.slide-edit:hover {
+  box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--c-accent) 45%, transparent);
+}
+.slide-picked,
+.slide-part:focus-within {
+  box-shadow: 0 0 0 2px var(--c-accent);
+}
+.slide-input {
+  display: block;
+  width: 100%;
+  height: 100%;
+  resize: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  outline: none;
+}
+.slide-comment .comment-blank {
+  min-height: 0;
+  flex: 1;
+  border: 1px dashed var(--c-line);
+}
+
+.slide-thumb {
+  display: flex;
+  gap: 6px;
+  content-visibility: auto;
+  contain-intrinsic-height: auto 90px;
+}
+.slide-thumb-frame {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  border: 2px solid transparent;
+  border-radius: 8px;
+}
+.slide-thumb-on .slide-thumb-frame {
+  border-color: var(--c-accent);
+}
+.slide-thumb-frame > .slide-edit {
+  cursor: pointer;
+}
+.slide-thumb-picked .slide-thumb-frame {
+  border-color: var(--c-accent);
+  background: var(--c-accent-soft);
+}
+.slide-thumb-picked .slide {
+  opacity: 0.75;
+}
+/* A thumbnail's checkbox shows on hover, on keyboard focus, and while any slide is picked. */
+.slide-check {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  z-index: 1;
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 6px;
+  background: var(--c-surface);
+  cursor: pointer;
+  opacity: 0;
+}
+.slide-check-on,
+.slide-thumb:hover .slide-check,
+.slide-check:has(:focus-visible) {
+  opacity: 1;
+}
+.slide-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--c-accent);
+  cursor: pointer;
+}
+@media (hover: none) {
+  .slide-check {
+    opacity: 1;
+  }
+}
+
+/* Laid out, but out of sight, until the printer takes it. */
+.print-slides {
+  position: absolute;
+  left: -10000px;
+  top: 0;
+  width: 1000px;
+}
+
+@media print {
+  /* Paper is light whatever the theme. */
+  .slide {
+    color-scheme: light;
+    --c-ink: #171923;
+    --c-muted: #565d73;
+    --c-surface: #fff;
+    --c-grid: #a6a9b3;
+    --c-warn: #9a4b06;
+    --c-warn-soft: #fdf0dc;
+    --c-good: #15703a;
+    --c-good-soft: #e3f5ea;
+  }
+  .print-slides {
+    position: static;
+    width: 100%;
+  }
+  .print-slide {
+    break-after: page;
+    break-inside: avoid;
+  }
+  .print-slide:last-child {
+    break-after: auto;
+  }
+  /* When the slides are what is showing, they are what prints. */
+  [data-print="slides"] .screen-sheet,
+  [data-print="slides"] > .print-only {
+    display: none !important;
   }
 }

@@ -13,15 +13,19 @@ export interface Comment {
 export const COMMENT_MAX = 4000;
 
 export interface CommentIndex {
+  /** Rows with any comment. */
+  rows: Set<string>;
   /** Open comments per row. */
   openByRow: Map<string, number>;
 }
 
 export function indexComments(comments: Comment[]): CommentIndex {
+  const rows = new Set<string>();
   const openByRow = new Map<string, number>();
   for (const comment of comments) {
+    rows.add(comment.rowId);
     if (comment.resolvedAt) continue;
     openByRow.set(comment.rowId, (openByRow.get(comment.rowId) ?? 0) + 1);
   }
-  return { openByRow };
+  return { rows, openByRow };
 }

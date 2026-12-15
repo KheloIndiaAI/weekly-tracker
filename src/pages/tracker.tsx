@@ -1,25 +1,40 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowUp,
+  ArrowUpToLine,
   CalendarPlus,
   ChevronLeft,
   ChevronRight,
+  CircleCheck,
+  ClipboardPaste,
   Cloud,
   CloudOff,
+  Copy,
+  CopyPlus,
+  Eraser,
   Eye,
   FileDown,
   FileUp,
   FolderPlus,
   LayoutGrid,
   LoaderCircle,
+  Maximize2,
+  MessageSquarePlus,
   MoreHorizontal,
   PanelTopClose,
   PanelTopOpen,
+  Paperclip,
   PencilLine,
   Plus,
+  Presentation,
   Printer,
-  Sparkles,
+  Scissors,
   Search,
   Sheet as SheetIcon,
+  Sparkles,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -29,11 +44,18 @@ import { useCellExtras } from "@/components/use-cell-extras";
 import { RowViewer } from "@/components/row-viewer";
 import { RowEditor, SectionEditor, type RowAction } from "@/components/editors";
 import { usePrinting } from "@/lib/use-printing";
-import { SheetCards, SheetTable } from "@/components/sheet-views";
+import { CellMenu, type MenuAction } from "@/components/cell-menu";
+import { SelectionBar } from "@/components/selection-bar";
+import { SlideDeck, type DeckEditing } from "@/components/slide-deck";
+import { downloadDeck } from "@/lib/deck-file";
+import { slidesOf } from "@/lib/slides";
+import { SheetCards, SheetTable, type CellMenuAt } from "@/components/sheet-views";
+import { duplicateRowsOps, evenSizes, moveRowsOps, sheetTextSize, shiftRowsOps, textSizeOps, withTextSize, type DropPlace } from "@/lib/rows";
 import { useToast } from "@/components/toast";
 import { btn, card, Empty, field, label, Menu, MenuItem, PmuBadge, Segmented, Sheet } from "@/components/ui";
 import { api } from "@/lib/api";
 import { indexComments, type Comment } from "@/lib/comments";
+import { download } from "@/lib/download";
 import { addDays, daysBetween, mondayOf, relativeTime, todayISO, uploadWeek, weekRange } from "@/lib/dates";
 import { exportFileName, exportWorkbook } from "@/lib/excel";
 import { IMPORT_ACCEPT, importFiles } from "@/lib/import-file";
@@ -53,7 +75,6 @@ import {
   newId,
   SECTION_NAME,
   serials,
-  stepSize,
   weekStats,
   type CellFormat,
   type CellFormats,
@@ -65,6 +86,7 @@ import {
   type Section,
   type Week,
   groupTones,
+  textCells,
 } from "@/lib/sheet";
 import { canEdit, isOwnLogin, PMUS, type PmuId, type User } from "@/lib/users";
 import { SheetToolbar } from "@/components/sheet-toolbar";
@@ -72,10 +94,13 @@ import { AddToSheet } from "@/components/add-to-sheet";
 import type { DraftRow, RowUpdate } from "@/lib/ai-rows";
 
 type Filter = "all" | "today" | "open" | "done" | "commented";
-type ViewMode = "sheet" | "cards";
+
+type ViewMode = "sheet" | "cards" | "slides";
 
 const VIEW_KEY = "view-mode";
 const PHONE_VIEW_KEY = "view-mode-phone";
+const SLIDES_VIEW_KEY = "layout-view";
+const SLIDES_PHONE_VIEW_KEY = "layout-view-phone";
 const CONTROLS_KEY = "sheet-controls";
 const ZOOM_KEY = "sheet-zoom";
 /** Text sizes for the whole-sheet view on phones, smallest first. */
@@ -95,17 +120,6 @@ type Editing =
   | null;
 
 const matches = (row: Row, query: string) => matchesWords([row.component, row.task, row.responsibility, row.status, row.nextSteps].join("\n"), query);
-
-function download(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 function useToday() {
   const [today, setToday] = useState(todayISO);
@@ -143,6 +157,7 @@ export function TrackerPage({
   const editable = canEdit(user, pmu);
   const layout = info.layout;
   const tracker = layout === "tracker";
+  const cellKeys = useMemo(() => textCells(layout), [layout]);
   const { show, fail } = useToast();
   const today = useToday();
 
@@ -160,10 +175,13 @@ export function TrackerPage({
   const [officer, setOfficer] = useState("");
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 767px)").matches);
   // Phones remember their own choice, and start on the whole sheet fitted to the screen.
-  const viewKey = narrow ? PHONE_VIEW_KEY : VIEW_KEY;
+  // Slides are the super admin's view; a team sees its own under "How admin sees it".
+  const canSlides = !user.pmu;
+  const viewKeyFor = (phone: boolean) => (canSlides ? (phone ? SLIDES_PHONE_VIEW_KEY : SLIDES_VIEW_KEY) : phone ? PHONE_VIEW_KEY : VIEW_KEY);
+  const viewKey = viewKeyFor(narrow);
   const [view, setView] = useState<ViewMode | null>(() => {
-    const saved = localStorage.getItem(window.matchMedia("(max-width: 767px)").matches ? PHONE_VIEW_KEY : VIEW_KEY);
-    return saved === "sheet" || saved === "cards" ? saved : null;
+    const saved = localStorage.getItem(viewKeyFor(window.matchMedia("(max-width: 767px)").matches));
+    return saved === "sheet" || saved === "cards" || saved === "slides" ? saved : null;
   });
   const [zoom, setZoom] = useState(() => {
     const saved = Number(localStorage.getItem(ZOOM_KEY));
@@ -187,6 +205,25 @@ export function TrackerPage({
   const [, setHistoryAt] = useState(0);
   /** Cells picked for the toolbar, as "rowId:cell". */
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  /** Whole rows picked by their checkboxes; the row a Shift + click counts from; and the right-click menu. */
+  const [rowSel, setRowSel] = useState<ReadonlySet<string>>(new Set());
+  const rowAnchor = useRef<string | null>(null);
+  const [menu, setMenu] = useState<CellMenuAt | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const clearSelection = useCallback(() => {
+    setSelected((now) => (now.size ? new Set() : now));
+    setRowSel((now) => (now.size ? new Set() : now));
+    setMenu(null);
+  }, []);
+  const clearCells = useCallback(() => setSelected((now) => (now.size ? new Set() : now)), []);
+  // A click anywhere else lets the picked cells and rows go.
+  useEffect(() => {
+    const onDown = (event: PointerEvent) => {
+      if (!(event.target as Element).closest?.(".sheet-table tbody td.cell, [role=toolbar], [role=menu], [data-keeps-selection], dialog")) clearSelection();
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [clearSelection]);
   const sending = useRef(false);
 
   useEffect(() => {
@@ -195,11 +232,11 @@ export function TrackerPage({
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
   }, []);
-  const mode: ViewMode = view ?? "sheet";
+  const mode: ViewMode = view === "slides" && !canSlides ? "sheet" : (view ?? (canSlides ? "slides" : "sheet"));
   // On a computer, everything above the sheet (week and actions, search and filters, formatting) can be put away.
   const [controlsOn, setControlsOn] = useState(() => localStorage.getItem(CONTROLS_KEY) !== "hidden");
   const tucked = !narrow && week !== null && !controlsOn;
-  const toolbarShown = !readOnly && !narrow && mode === "sheet" && controlsOn;
+  const toolbarShown = !readOnly && !narrow && mode !== "cards" && controlsOn;
   const toggleControls = () => {
     setControlsOn(!controlsOn);
     localStorage.setItem(CONTROLS_KEY, controlsOn ? "hidden" : "shown");
@@ -369,12 +406,15 @@ export function TrackerPage({
     (...ops: Op[]) => {
       const current = weekRef.current;
       if (!current || ops.length === 0) return;
+      // A new row takes the sheet's text size, so no row differs from the rest.
+      const size = sheetTextSize(current.sections, cellKeys);
+      if (size !== BASE_SIZE) ops = ops.map((op) => (op.type === "addRow" ? { ...op, row: withTextSize(op.row, cellKeys, size) } : op));
       history.current.undo = [...history.current.undo.slice(-99), { weekOf: current.weekOf, undo: invertOps(current.sections, ops), redo: ops }];
       history.current.redo = [];
       setHistoryAt((n) => n + 1);
       send(ops);
     },
-    [send]
+    [send, cellKeys]
   );
 
   /** Takes back the last change made here on the open week, or puts it back again. */
@@ -455,10 +495,9 @@ export function TrackerPage({
     );
   };
   const commentColumn = printing ? undefined : commentBox;
-  const openComments = comments.filter((c) => !c.resolvedAt && findRow(week?.sections ?? [], c.rowId)).length;
 
   const switchAccess = (value: "edit" | "view") => {
-    setSelected(new Set());
+    clearSelection();
     setAccess(value);
     localStorage.setItem(accessKey(pmu), value);
     setEditing(null);
@@ -466,7 +505,6 @@ export function TrackerPage({
 
   // ---------- Derived ----------
 
-  const serial = useMemo(() => serials(week?.sections ?? []), [week]);
   const stats = useMemo(() => (week ? weekStats(week) : null), [week]);
   const suggestions = useMemo(() => {
     const rows = week?.sections.flatMap((s) => s.rows) ?? [];
@@ -492,6 +530,8 @@ export function TrackerPage({
   // The filter chips count the chosen officer's rows.
   const counted = (week?.sections.flatMap((s) => s.rows) ?? []).filter((row) => !officer || isResponsible(row, officer));
   const doneCount = counted.filter(isDone).length;
+  const commentedCount = counted.filter((row) => notes.rows.has(row.id)).length;
+  const openCommented = counted.filter((row) => notes.openByRow.has(row.id)).length;
   const todayCount = counted.filter((row) => marked.has(row.id) && !isDone(row)).length;
   const toggleStar = (rowId: string) => {
     const on = !marked.has(rowId);
@@ -506,9 +546,9 @@ export function TrackerPage({
   }, [filter, week, latest]);
 
   const filtered = query.trim() !== "" || filter !== "all" || officer !== "";
+  const shown = useMemo(() => evenSizes(week?.sections ?? [], cellKeys), [week, cellKeys]);
   const visible = useMemo(() => {
-    if (!week) return [];
-    if (!filtered) return week.sections;
+    if (!filtered) return shown;
     const keep = (row: Row) => {
       if (!matches(row, query.trim())) return false;
       if (officer && !isResponsible(row, officer)) return false;
@@ -522,11 +562,13 @@ export function TrackerPage({
         case "done":
           return isDone(row);
         case "commented":
-          return (notes.openByRow.get(row.id) ?? 0) > 0;
+          return notes.rows.has(row.id);
       }
     };
-    return week.sections.map((s) => ({ ...s, rows: s.rows.filter(keep) })).filter((s) => s.rows.length > 0);
-  }, [week, query, filter, officer, filtered, notes, marked]);
+    return shown.map((s) => ({ ...s, rows: s.rows.filter(keep) })).filter((s) => s.rows.length > 0);
+  }, [shown, query, filter, officer, filtered, notes, marked]);
+  // Numbered as shown, so a filtered sheet still counts 1, 2, 3.
+  const serial = useMemo(() => serials(visible), [visible]);
   // A PMU sees the super admin's stars but can't take them off.
   const locked = useMemo(() => new Set(user.pmu ? adminPriorities : []), [user.pmu, adminPriorities]);
   const star = latest ? { marked, locked, toggle: toggleStar } : undefined;
@@ -688,11 +730,11 @@ ${update.status}`;
 
   // Another week has its own rows, even where they were carried over under the same names.
   const openWeek = week?.weekOf;
-  useEffect(() => setSelected(new Set()), [openWeek]);
+  useEffect(() => clearSelection(), [openWeek, clearSelection]);
 
-  const cellKeys = LAYOUT_COLUMNS[layout].flatMap((c) => (c.key === "sno" ? [] : [c.key]));
   const selectCell = (rowId: string, cell: FillCell, add: boolean) => {
     const key = `${rowId}:${cell}`;
+    setRowSel(new Set());
     setSelected((now) => {
       if (!add) return new Set([key]);
       const next = new Set(now);
@@ -700,15 +742,44 @@ ${update.status}`;
       return next;
     });
   };
-  const selectAll = () => setSelected(new Set(visible.flatMap((s) => s.rows.flatMap((row) => cellKeys.map((cell) => `${row.id}:${cell}`)))));
+  const selectAll = () => {
+    setRowSel(new Set());
+    setSelected(new Set(visible.flatMap((s) => s.rows.flatMap((row) => cellKeys.map((cell) => `${row.id}:${cell}`)))));
+  };
 
-  /** The picked cells that are still on the sheet. */
-  const picked = [...selected].flatMap((key) => {
+  const shownIds = visible.flatMap((s) => s.rows.map((row) => row.id));
+  // A row a filter has hidden is not acted on.
+  const selectedRows = new Set(shownIds.filter((id) => rowSel.has(id)));
+  const selectRow = (rowId: string, how: "one" | "toggle" | "range") => {
+    setSelected(new Set());
+    const from = how === "range" && rowAnchor.current ? shownIds.indexOf(rowAnchor.current) : -1;
+    if (from === -1) rowAnchor.current = rowId;
+    const to = shownIds.indexOf(rowId);
+    setRowSel((now) => {
+      if (from !== -1) return new Set(shownIds.slice(Math.min(from, to), Math.max(from, to) + 1));
+      if (how === "toggle") {
+        const next = new Set(now);
+        if (!next.delete(rowId)) next.add(rowId);
+        return next;
+      }
+      return now.size === 1 && now.has(rowId) ? new Set() : new Set([rowId]);
+    });
+  };
+
+  const selectAllRows = (on: boolean) => {
+    setSelected(new Set());
+    setRowSel(new Set(on ? shownIds : []));
+  };
+
+  /** The picked cells that are still on the sheet; every cell of a picked row. */
+  const pickedKeys = selectedRows.size ? [...selectedRows].flatMap((rowId) => cellKeys.map((cell) => `${rowId}:${cell}`)) : [...selected];
+  const picked = pickedKeys.flatMap((key) => {
     const [rowId, cell] = key.split(":") as [string, FillCell];
     const found = findRow(week?.sections ?? [], rowId);
     return found ? [{ row: found.row, cell }] : [];
   });
   const pickedRows = [...new Set(picked.map((p) => p.row.id))];
+  const pickedDone = pickedRows.length > 0 && picked.every((p) => p.row.highlight === "green");
 
   /** One change for each row that has picked cells. */
   const changePicked = (change: (row: Row, cells: FillCell[]) => Partial<RowFields>) => {
@@ -726,32 +797,16 @@ ${update.status}`;
     changePicked((row, cells) => {
       const formats: CellFormats = { ...row.formats };
       for (const cell of cells) {
-        const next = Object.fromEntries(Object.entries(change(formats[cell] ?? {})).filter(([, value]) => value !== undefined && value !== false));
+        const old = formats[cell] ?? {};
+        // The text size belongs to the whole sheet, so formatting one cell never changes it.
+        const next = Object.fromEntries(Object.entries({ ...change(old), size: old.size }).filter(([, value]) => value !== undefined && value !== false));
         if (Object.keys(next).length) formats[cell] = next;
         else delete formats[cell];
       }
       return { formats };
     });
-  /** One size up or down for every cell on the sheet, each from its own size, so differences are kept. */
-  const resizeAll = (change: 1 | -1) =>
-    dispatch(
-      ...sectionsOf()
-        .flatMap((s) => s.rows)
-        .flatMap((row): Op[] => {
-          const formats: CellFormats = { ...row.formats };
-          let changed = false;
-          for (const cell of cellKeys) {
-            const { size = BASE_SIZE, ...rest } = formats[cell] ?? {};
-            const next = stepSize(size, change);
-            if (next === size) continue;
-            changed = true;
-            const format: CellFormat = next === BASE_SIZE ? rest : { ...rest, size: next };
-            if (Object.keys(format).length) formats[cell] = format;
-            else delete formats[cell];
-          }
-          return changed ? [{ type: "updateRow", rowId: row.id, patch: { formats } }] : [];
-        })
-    );
+  const textSize = sheetTextSize(week?.sections ?? [], cellKeys);
+  const setTextSize = (size: number) => dispatch(...textSizeOps(sectionsOf(), cellKeys, size));
   const fillPicked = (fill: Highlight) => changePicked((row, cells) => ({ fills: { ...row.fills, ...Object.fromEntries(cells.map((cell) => [cell, fill])) } }));
 
   const rowTools = {
@@ -770,9 +825,127 @@ ${update.status}`;
       const ops = pickedRows.map((rowId): Op => ({ type: "deleteRow", rowId }));
       const back = invertOps(sectionsOf(), ops);
       dispatch(...ops);
-      setSelected(new Set());
+      clearSelection();
       show(ops.length === 1 ? "Row deleted" : `${ops.length} rows deleted`, () => dispatch(...back));
     },
+  };
+
+  const moveRows = (ids: ReadonlySet<string>, place: DropPlace) => dispatch(...moveRowsOps(sectionsOf(), ids, place));
+  const shiftPicked = (step: -1 | 1) => dispatch(...shiftRowsOps(sectionsOf(), new Set(pickedRows), step));
+  const duplicatePicked = () => dispatch(...duplicateRowsOps(sectionsOf(), new Set(pickedRows)));
+  const moveToGroup = (sectionId: string) => {
+    const last = sectionsOf().find((s) => s.id === sectionId)?.rows.at(-1);
+    moveRows(new Set(pickedRows), { sectionId, rowId: last?.id, after: true });
+  };
+
+  // ---------- Slides ----------
+
+  /** Puts a new row on the sheet from the slides, with any filter lifted so that it shows. */
+  const addSlideRow = (op: Extract<Op, { type: "addRow" }>) => {
+    dispatch(op);
+    if (filtered) showAll();
+    return op.row.id;
+  };
+  const deckEditing: DeckEditing = {
+    onPick: (rowId, cell) => selectCell(rowId, cell, false),
+    onEditCell: (rowId, patch) => dispatch({ type: "updateRow", rowId, patch }),
+    onRename: (sectionId, component) => dispatch({ type: "updateSection", sectionId, component }),
+    onAdd: (after) => {
+      const found = after ? findRow(sectionsOf(), after.row.id) : null;
+      const section = found?.section ?? sectionsOf()[0];
+      if (!section) return null;
+      const row = blankRow({ component: found?.row.component ?? "" });
+      return addSlideRow({ type: "addRow", sectionId: section.id, index: found ? found.index + 1 : section.rows.length, row });
+    },
+    onDuplicate: (rowId) => {
+      const [op] = duplicateRowsOps(sectionsOf(), new Set([rowId]));
+      return op?.type === "addRow" ? addSlideRow(op) : null;
+    },
+    onDelete: (rowId) => rowAction(rowId, "delete"),
+    onShift: (rowId, step) => {
+      const ops = shiftRowsOps(sectionsOf(), new Set([rowId]), step);
+      dispatch(...ops);
+      const moved = ops[0];
+      if (moved?.type !== "moveRow") return;
+      const group = sectionsOf().find((s) => s.id === moved.sectionId);
+      if (group) show(`Slide moved ${step < 0 ? "up" : "down"}: now ${moved.index + 1} of ${group.rows.length} in “${group.component.replace(/\*\*/g, "")}”`);
+    },
+    onToggleDone: (rowId) => {
+      const row = findRow(sectionsOf(), rowId)?.row;
+      if (row) dispatch({ type: "updateRow", rowId, patch: { highlight: row.highlight === "green" ? "none" : "green" } });
+    },
+    onMove: (rowIds, place) => moveRows(rowIds, place),
+  };
+
+  // ---------- Clipboard and the right-click menu ----------
+
+  /** The picked cells as a spreadsheet would copy them: tabs between cells, a line for each row. */
+  const pickedText = () => pickedRows.map((id) => picked.filter((p) => p.row.id === id).map((p) => p.row[p.cell]).join("\t")).join("\n");
+  const copyPicked = async () => {
+    try {
+      await navigator.clipboard.writeText(pickedText());
+      return true;
+    } catch {
+      fail(new Error("The browser didn't allow copying. Click the cell and press Ctrl + C."));
+      return false;
+    }
+  };
+  const writePicked = (text: string) => changePicked((_row, cells) => Object.fromEntries(cells.map((cell) => [cell, text])));
+  const cutPicked = async () => {
+    if (await copyPicked()) writePicked("");
+  };
+  const pastePicked = async () => {
+    try {
+      writePicked((await navigator.clipboard.readText()).replace(/\s+$/, ""));
+    } catch {
+      fail(new Error("The browser didn't allow pasting. Click the cell and press Ctrl + V."));
+    }
+  };
+
+  const openCellMenu = (at: CellMenuAt) => {
+    // A right-click outside what is picked picks what was clicked.
+    if (!selectedRows.has(at.rowId)) {
+      if (!at.cell) selectRow(at.rowId, "one");
+      else if (selectedRows.size > 0 || !selected.has(`${at.rowId}:${at.cell}`)) selectCell(at.rowId, at.cell, false);
+    }
+    setMenu(at);
+  };
+
+  const menuActions = ({ rowId, cell, anchor }: CellMenuAt): MenuAction[][] => {
+    const found = findRow(week?.sections ?? [], rowId);
+    if (!found) return [];
+    const one = pickedRows.length === 1;
+    const rows = pickedRows.length === 1 ? "row" : "rows";
+    const insert = (offset: 0 | 1) => startNewRow(found.section.id, found.index + offset, { component: found.row.component });
+    const starable = latest ? pickedRows.filter((id) => !locked.has(id) && !isDone(findRow(week?.sections ?? [], id)!.row)) : [];
+    const allStarred = starable.every((id) => marked.has(id));
+    return [
+      [
+        { label: "Cut", icon: Scissors, onClick: () => void cutPicked() },
+        { label: "Copy", icon: Copy, onClick: () => void copyPicked() },
+        { label: "Paste", icon: ClipboardPaste, onClick: () => void pastePicked() },
+        { label: "Clear contents", icon: Eraser, onClick: () => writePicked("") },
+      ],
+      [
+        { label: "Insert row above", icon: ArrowUpToLine, disabled: !one, onClick: () => insert(0) },
+        { label: "Insert row below", icon: ArrowDownToLine, disabled: !one, onClick: () => insert(1) },
+        { label: `Duplicate ${rows}`, icon: CopyPlus, onClick: duplicatePicked },
+        { label: `Delete ${rows}`, icon: Trash2, danger: true, onClick: rowTools.remove },
+      ],
+      [
+        { label: "Move up", icon: ArrowUp, onClick: () => shiftPicked(-1) },
+        { label: "Move down", icon: ArrowDown, onClick: () => shiftPicked(1) },
+        { label: pickedDone ? "Mark not done" : "Mark done", icon: CircleCheck, onClick: rowTools.toggleDone },
+        ...(starable.length
+          ? [{ label: allStarred ? "Remove from priorities" : "Add to today's priorities", icon: Star, onClick: () => starable.filter((id) => marked.has(id) === allStarred).forEach(toggleStar) }]
+          : []),
+      ],
+      [
+        ...(one && cell && extras.canNote ? [{ label: "Comment on this cell", icon: MessageSquarePlus, onClick: () => extras.open(rowId, cell, "note", anchor) }] : []),
+        ...(one && cell && extras.canUpload ? [{ label: "Documents on this cell", icon: Paperclip, onClick: () => extras.open(rowId, cell, "documents", anchor) }] : []),
+        { label: "Open the whole row", icon: Maximize2, disabled: !one, onClick: () => setEditing({ kind: "row", rowId, cell }) },
+      ],
+    ];
   };
 
   const deleteSection = (sectionId: string) => {
@@ -826,7 +999,24 @@ ${update.status}`;
   const exportExcel = async () => {
     if (!week) return;
     try {
-      download(await exportWorkbook(week), exportFileName(week));
+      download(await exportWorkbook({ ...week, sections: shown }), exportFileName(week));
+    } catch (err) {
+      fail(err);
+    }
+  };
+
+  const exportSlides = async () => {
+    if (!week) return;
+    try {
+      const range = weekRange(week.weekOf);
+      await downloadDeck(slidesOf(visible, tones), {
+        priorities: marked,
+        comments,
+        documents: (rowId, cell) => extras.documentsAt(rowId, cell).map((d) => d.name),
+        footer: `${info.name} · ${range}`,
+        layout,
+        fileName: `Priority Activity List - ${info.name} - ${range}`,
+      });
     } catch (err) {
       fail(err);
     }
@@ -836,8 +1026,10 @@ ${update.status}`;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      const typing = target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
+      // A ticked checkbox keeps the focus, but Esc and Undo must still work then.
+      const typing = target.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) && (target as HTMLInputElement).type !== "checkbox");
       const key = event.key.toLowerCase();
+      if (event.key === "Escape" && !typing && !document.querySelector("dialog[open]")) clearSelection();
       if ((event.ctrlKey || event.metaKey) && (key === "z" || key === "y") && !typing && !readOnly && !document.querySelector("dialog[open]")) {
         event.preventDefault();
         travel(key === "y" || event.shiftKey ? "redo" : "undo");
@@ -870,7 +1062,10 @@ ${update.status}`;
         ...(latest ? [{ key: "today" as Filter, label: "Priorities", count: todayCount, tone: "" }] : []),
         { key: "open", label: "Open", count: counted.length - doneCount, tone: "" },
         { key: "done", label: "Done", count: doneCount, tone: "text-good" },
-        ...(openComments > 0 ? [{ key: "commented" as Filter, label: "Comments", count: counted.filter((row) => notes.openByRow.has(row.id)).length, tone: "bg-warn-soft text-warn" }] : []),
+        // There only when the sheet has comments, or while it is on. Orange while any of them is open.
+        ...(commentedCount > 0 || filter === "commented"
+          ? [{ key: "commented" as Filter, label: "Comments", count: commentedCount, tone: openCommented > 0 ? "bg-warn-soft text-warn" : "text-good" }]
+          : []),
       ]
     : [];
 
@@ -926,7 +1121,7 @@ ${update.status}`;
         {/* With the controls put away, this still says which sheet is open and whether it is saved. */}
         {!hidden && tucked && (
           <>
-            <p className="min-w-0 truncate text-sm text-muted">
+            <p className="min-w-0 break-words text-sm text-muted">
               <span className="font-semibold text-ink">{info.name}</span> · {weekRange(week.weekOf)}
             </p>
             {saveState}
@@ -935,10 +1130,10 @@ ${update.status}`;
         {!toggleInHeader && controlsToggle}
       </div>
     )}
-    <div hidden={hidden}>
+    <div hidden={hidden} data-print={mode === "slides" ? "slides" : undefined}>
       <div className="print-only mb-2">
         <h1 className="text-center text-lg font-bold">
-          {info.name} {tracker ? "Activity Tracker" : "Priority Activity List"} ({week ? weekRange(week.weekOf) : ""}){officerName ? ` - ${officerName}` : ""}
+          {info.name} Priority Activity List ({week ? weekRange(week.weekOf) : ""}){officerName ? ` - ${officerName}` : ""}
         </h1>
       </div>
 
@@ -946,8 +1141,8 @@ ${update.status}`;
         <div className="flex min-w-0 items-center gap-3">
           <PmuBadge pmu={pmu} size="lg" />
           <div className="min-w-0">
-            <h1 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{info.name}</h1>
-            <p className="truncate text-sm text-muted">{tracker ? "Activity tracker" : "Priority activity list"}</p>
+            <h1 className="break-words text-xl font-semibold tracking-tight sm:text-2xl">{info.name}</h1>
+            <p className="text-sm text-muted">Priority activity list</p>
           </div>
         </div>
 
@@ -1036,6 +1231,9 @@ ${update.status}`;
                 <MenuItem icon={<FileDown />} disabled={!week} onClick={() => (close(), void exportExcel())}>
                   Download as Excel
                 </MenuItem>
+                <MenuItem icon={<Presentation />} disabled={visibleCount === 0} onClick={() => (close(), void exportSlides())}>
+                  Download as PowerPoint
+                </MenuItem>
                 <MenuItem icon={<Printer />} disabled={!week} onClick={() => (close(), setTimeout(() => window.print(), 50))}>
                   Print / save as PDF
                 </MenuItem>
@@ -1120,7 +1318,7 @@ ${update.status}`;
                 {unassigned > 0 && <option value={UNASSIGNED}>Not assigned ({unassigned})</option>}
               </select>
             )}
-            <div className={`no-scrollbar -mx-3 flex min-w-0 gap-1.5 overflow-x-auto px-3 max-sm:order-last max-sm:basis-[calc(100%+1.5rem)] sm:mx-0 sm:flex-1 sm:px-0 ${canPickOfficer ? "sm:max-2xl:order-last sm:max-2xl:basis-full" : ""}`} role="group" aria-label="Filter rows">
+            <div className={`no-scrollbar -mx-3 flex min-w-0 gap-1.5 overflow-x-auto px-3 max-sm:order-last max-sm:basis-[calc(100%+1.5rem)] sm:mx-0 sm:flex-1 sm:px-0 ${canPickOfficer ? "sm:max-2xl:order-last sm:max-2xl:basis-full" : "sm:max-lg:order-last sm:max-lg:basis-full"}`} role="group" aria-label="Filter rows">
             {chips.map((chip) => (
               <button
                 key={chip.key}
@@ -1144,6 +1342,9 @@ ${update.status}`;
                 localStorage.setItem(viewKey, value);
               }}
               options={[
+                ...(canSlides
+                  ? [{ value: "slides" as const, label: <><Presentation className="h-4 w-4" aria-hidden /> <span className="max-sm:sr-only">Slides</span></>, title: "One slide for each row, to present" }]
+                  : []),
                 { value: "sheet", label: <><SheetIcon className="h-4 w-4" aria-hidden /> <span className="max-sm:sr-only">Sheet</span></>, title: "Spreadsheet view" },
                 { value: "cards", label: <><LayoutGrid className="h-4 w-4" aria-hidden /> <span className="max-sm:sr-only">Cards</span></>, title: "Card view, best on phones" },
               ]}
@@ -1193,7 +1394,8 @@ ${update.status}`;
                   onUndo={() => travel("undo")}
                   onRedo={() => travel("redo")}
                   onSelectAll={selectAll}
-                  onResizeAll={resizeAll}
+                  textSize={textSize}
+                  onTextSize={setTextSize}
                   onFormat={formatPicked}
                   onFill={fillPicked}
                   onAddRow={rowTools.addBelow}
@@ -1244,8 +1446,13 @@ ${update.status}`;
                   extras={printing ? undefined : extras}
                   onOpenRow={(rowId, cell) => setEditing({ kind: "row", rowId, cell })}
                   onEditCell={(rowId, patch) => dispatch({ type: "updateRow", rowId, patch })}
-                  selected={toolbarShown ? selected : undefined}
+                  selected={readOnly ? undefined : selected}
                   onSelectCell={selectCell}
+                  selectedRows={readOnly ? undefined : selectedRows}
+                  onSelectRow={readOnly ? undefined : selectRow}
+                  onSelectAllRows={readOnly ? undefined : selectAllRows}
+                  onMoveRows={readOnly ? undefined : moveRows}
+                  onCellMenu={readOnly ? undefined : openCellMenu}
                   onOpenSection={(sectionId) => setEditing({ kind: "section", sectionId })}
                   onAddRow={(sectionId) => startNewRow(sectionId)}
                 />
@@ -1268,12 +1475,42 @@ ${update.status}`;
                   onAddRow={(sectionId) => startNewRow(sectionId)}
                 />
               </div>
+              {mode === "slides" && (
+                <div className="screen-slides">
+                  <SlideDeck
+                    key={week.weekOf}
+                    slides={slidesOf(visible, tones)}
+                    layout={layout}
+                    footer={`${info.name} · ${weekRange(week.weekOf)}`}
+                    placeKey={`slide:${pmu}:${week.weekOf}`}
+                    priorities={marked}
+                    star={star}
+                    comments={comments}
+                    commentBox={commentColumn ? (rowId) => commentBox(rowId, false) : undefined}
+                    docs={extras}
+                    editing={readOnly ? undefined : deckEditing}
+                    picking={
+                      readOnly
+                        ? undefined
+                        : {
+                            rows: selectedRows,
+                            set: (ids) => (setSelected(new Set()), setRowSel(ids)),
+                            clear: () => setRowSel((now) => (now.size ? new Set() : now)),
+                          }
+                    }
+                    selected={readOnly ? undefined : selected}
+                    focusId={flashId}
+                    printing={printing}
+                    onLeaveSlide={clearCells}
+                  />
+                </div>
+              )}
             </div>
           )}
         </>
       )}
 
-      {week && !readOnly && (
+      {week && !readOnly && mode !== "slides" && (
         <button
           type="button"
           onClick={() => setEditing({ kind: "addNote" })}
@@ -1284,7 +1521,7 @@ ${update.status}`;
         </button>
       )}
 
-      {week && !readOnly && (
+      {week && !readOnly && mode !== "slides" && (
         <button
           type="button"
           onClick={() => startNewRow()}
@@ -1386,6 +1623,32 @@ ${update.status}`;
       )}
 
       {week && <CellPopup extras={extras} layout={layout} serial={serial} />}
+
+      {!hidden && !readOnly && (mode === "slides" || (!narrow && mode === "sheet")) && week && selectedRows.size > 0 && (
+        <SelectionBar
+          noun={mode === "slides" ? "slide" : "row"}
+          count={selectedRows.size}
+          groups={week.sections}
+          allDone={pickedDone}
+          onMove={shiftPicked}
+          onMoveToGroup={moveToGroup}
+          onDuplicate={duplicatePicked}
+          onToggleDone={rowTools.toggleDone}
+          onDelete={rowTools.remove}
+          onClear={clearSelection}
+        />
+      )}
+
+      {!hidden && !readOnly && menu && pickedRows.length > 0 && (
+        <CellMenu
+          x={menu.x}
+          y={menu.y}
+          title={pickedRows.length > 1 ? `${pickedRows.length} rows` : `Row ${serial.get(pickedRows[0]) ?? ""}`}
+          groups={menuActions(menu)}
+          formatting={{ formats: picked.map((p) => p.row.formats?.[p.cell] ?? {}), onFormat: formatPicked, onFill: fillPicked }}
+          onClose={closeMenu}
+        />
+      )}
 
       {week && editing?.kind === "addNote" && (
         <AddToSheet pmu={pmu} weekOf={week.weekOf} layout={layout} onApply={applyNote} onClose={() => setEditing(null)} />
@@ -1599,7 +1862,7 @@ function ImportSheet({
               <ul className="mt-2 max-h-48 space-y-1 overflow-auto text-sm text-muted">
                 {result.sections.map((s) => (
                   <li key={s.id} className="flex justify-between gap-3">
-                    <span className="truncate">{s.component}</span>
+                    <span className="min-w-0 break-words">{s.component}</span>
                     <span className="shrink-0 tabular-nums">{s.rows.length}</span>
                   </li>
                 ))}

@@ -349,6 +349,9 @@ export const LAYOUT_COLUMNS: Record<Layout, ColumnDef[]> = {
 };
 
 /** What the groups of rows are called in each layout. */
+/** A layout's columns that hold text: all but the row number. */
+export const textCells = (layout: Layout): FillCell[] => LAYOUT_COLUMNS[layout].flatMap((c) => (c.key === "sno" ? [] : [c.key]));
+
 export const SECTION_NAME: Record<Layout, string> = { tracker: "Group", activity: "Group" };
 
 export function hasColumn(layout: Layout, key: ColumnKey): boolean {

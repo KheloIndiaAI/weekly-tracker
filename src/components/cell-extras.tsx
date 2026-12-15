@@ -219,7 +219,7 @@ function DocumentList({ extras, documents }: { extras: CellExtras; documents: Ce
       {documents.map((document) => (
         <li key={document.id} className="flex items-center gap-1 py-1.5">
           <a href={documentHref(extras.pmu, document)} target="_blank" rel="noopener" className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium text-accent-ink underline underline-offset-2">{document.name}</span>
+            <span className="block break-all text-sm font-medium text-accent-ink underline underline-offset-2">{document.name}</span>
             <span className="block text-[11px] text-muted">
               {formatSize(document.size)} · {relativeTime(document.uploadedAt)}
             </span>
@@ -301,8 +301,10 @@ export function CellPopup({ extras, layout, serial }: { extras: CellExtras; layo
     const height = el.offsetHeight;
     const left = Math.max(8, Math.min(anchor.right - width, window.innerWidth - width - 8));
     const above = anchor.bottom + height + 8 > window.innerHeight && anchor.top - height - 8 > 0;
-    el.style.left = `${left + window.scrollX}px`;
-    el.style.top = `${(above ? anchor.top - height - 6 : anchor.bottom + 6) + window.scrollY}px`;
+    // On the page it scrolls along; inside a slideshow, which fills the window, it doesn't.
+    const onPage = el.parentElement === document.body;
+    el.style.left = `${left + (onPage ? window.scrollX : 0)}px`;
+    el.style.top = `${(above ? anchor.top - height - 6 : anchor.bottom + 6) + (onPage ? window.scrollY : 0)}px`;
   }, [popup]);
 
   useEffect(() => {
@@ -325,9 +327,12 @@ export function CellPopup({ extras, layout, serial }: { extras: CellExtras; layo
   const { rowId, cell, kind } = popup;
   const note = extras.noteAt(rowId, cell);
   const documents = extras.documentsAt(rowId, cell);
+  // A slideshow hides the page, so the box goes inside the show, where files are only opened.
+  const show = document.querySelector<HTMLElement>("[data-popup-host]");
+  const shown = show ? { ...extras, canUpload: false } : extras;
   const title = `${kind === "note" ? "Comment" : "Documents"} · ${cellLabel(layout, cell)}, row ${serial.get(rowId) ?? ""}`;
   return createPortal(
-    <div ref={ref} role="dialog" aria-label={title} className="no-print animate-rise absolute z-50 w-[min(20rem,calc(100vw-16px))] rounded-xl border border-line-strong bg-surface p-2.5 text-ink shadow-xl">
+    <div ref={ref} role="dialog" aria-label={title} data-cell-popup data-keeps-selection className="no-print animate-rise absolute z-50 cursor-auto w-[min(20rem,calc(100vw-16px))] rounded-xl border border-line-strong bg-surface p-2.5 text-ink shadow-xl">
       <div className="mb-1.5 flex items-start gap-2">
         <p className="min-w-0 flex-1 text-xs font-semibold text-muted">{title}</p>
         <button type="button" className="-mr-1 -mt-1 inline-flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-raised" aria-label="Close" onClick={close}>
@@ -340,8 +345,8 @@ export function CellPopup({ extras, layout, serial }: { extras: CellExtras; layo
         )
       ) : (
         <>
-          {documents.length > 0 ? <DocumentList extras={extras} documents={documents} /> : <p className="py-1 text-sm text-muted">No documents on this cell yet.</p>}
-          {extras.canUpload && (
+          {documents.length > 0 ? <DocumentList extras={shown} documents={documents} /> : <p className="py-1 text-sm text-muted">No documents on this cell yet.</p>}
+          {shown.canUpload && (
             <>
               <FilePick label="Upload documents" multiple className={`${btn.secondary} mt-2 w-full justify-center`} onPick={(files) => void extras.upload(rowId, cell, files)}>
                 <Upload className="h-4 w-4" aria-hidden /> Upload
@@ -352,6 +357,6 @@ export function CellPopup({ extras, layout, serial }: { extras: CellExtras; layo
         </>
       )}
     </div>,
-    document.body
+    show ?? document.body
   );
 }

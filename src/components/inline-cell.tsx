@@ -19,9 +19,12 @@ export function InlineCell({
   onCancel,
   onOpenRow,
   extras,
+  bare,
 }: {
   row: Row;
   cell: FillCell;
+  /** Only the box, in this look, for a place with its own tools, such as a slide. */
+  bare?: string;
   onSave: (patch: Partial<RowFields>) => void;
   onCancel: () => void;
   /** Opens the full row. */
@@ -37,7 +40,7 @@ export function InlineCell({
     else onCancel();
   };
 
-  return <TextCell row={row} cell={cell} finish={finish} onOpenRow={onOpenRow} extras={extras} />;
+  return <TextCell row={row} cell={cell} finish={finish} onOpenRow={onOpenRow} extras={extras} bare={bare} />;
 }
 
 function TextCell({
@@ -46,8 +49,10 @@ function TextCell({
   finish,
   onOpenRow,
   extras,
+  bare,
 }: {
   row: Row;
+  bare?: string;
   cell: TextKey;
   finish: (patch: Partial<RowFields> | null) => void;
   onOpenRow: () => void;
@@ -106,21 +111,24 @@ function TextCell({
     extras?.open(row.id, cell, kind, anchor);
   };
 
+  const box = (className: string) => (
+    <textarea
+      ref={ref}
+      value={value}
+      rows={1}
+      aria-label="Cell text"
+      style={formatStyle(row.formats?.[cell])}
+      onChange={(event) => setValue(event.target.value)}
+      onKeyDown={onKeyDown}
+      onBlur={commit}
+      className={className}
+    />
+  );
+  if (bare !== undefined) return box(bare);
+
   return (
     <div className="-mx-1">
-      <textarea
-        ref={ref}
-        value={value}
-        rows={1}
-        aria-label="Cell text"
-        style={formatStyle(row.formats?.[cell])}
-        onChange={(event) => setValue(event.target.value)}
-        onKeyDown={onKeyDown}
-        onBlur={commit}
-        className={`block w-full resize-none rounded-md bg-surface px-1 leading-[inherit] text-ink outline-none ring-2 ring-accent [field-sizing:content] ${
-          cell === "component" ? "font-semibold" : ""
-        }`}
-      />
+      {box(`block w-full resize-none rounded-md bg-surface px-1 leading-[inherit] text-ink outline-none ring-2 ring-accent [field-sizing:content] ${cell === "component" ? "font-semibold" : ""}`)}
       <div className="no-print mt-1 flex flex-wrap items-center gap-0.5">
         {long && (
           <button type="button" className={tool} onMouseDown={keep} onClick={() => toggleBold(ref.current, value, setValue)} title="Bold (Ctrl + B)" aria-label="Bold">
@@ -154,4 +162,3 @@ function TextCell({
     </div>
   );
 }
-

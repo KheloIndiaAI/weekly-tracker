@@ -30,7 +30,6 @@ export interface Entry {
   pmu: PmuId;
   weekCount: number;
   latest: Week | null;
-  openComments: number;
 }
 
 /** An item as the admin sees it, across all three PMUs. */

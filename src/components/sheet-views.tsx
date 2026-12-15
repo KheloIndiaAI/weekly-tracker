@@ -6,8 +6,18 @@ import type { CellExtras } from "./use-cell-extras";
 import { PriorityMark, StarButton } from "./priority";
 import { formatClass, formatStyle } from "@/lib/cell-style";
 import { toRuns } from "@/lib/richtext";
+import type { DropPlace } from "@/lib/rows";
 import { isDone, LAYOUT_COLUMNS, SECTION_NAME, type CellFormat, type ColumnDef, type ColumnKey, type FillCell, type Row, type RowFields, type Section } from "@/lib/sheet";
 import type { Layout } from "@/lib/users";
+
+/** Where a right-click landed: the row and cell, the pointer, and the cell's place on screen. */
+export interface CellMenuAt {
+  rowId: string;
+  cell: FillCell | null;
+  x: number;
+  y: number;
+  anchor: DOMRect;
+}
 
 export interface ViewProps {
   layout: Layout;
@@ -33,6 +43,16 @@ export interface ViewProps {
   selected?: ReadonlySet<string>;
   /** `add` keeps the cells already picked (Ctrl or Shift held). */
   onSelectCell?: (rowId: string, cell: FillCell, add: boolean) => void;
+  /** Whole rows picked by their numbers. */
+  selectedRows?: ReadonlySet<string>;
+  /** `how`: just this row, add or remove it (its checkbox), or everything up to it (Shift). */
+  onSelectRow?: (rowId: string, how: "one" | "toggle" | "range") => void;
+  /** The checkbox at the head of the numbers: every row shown, or none. */
+  onSelectAllRows?: (on: boolean) => void;
+  /** Rows dragged by their numbers to a new place. */
+  onMoveRows?: (ids: ReadonlySet<string>, place: DropPlace) => void;
+  /** Right-click on a row. `cell` is null on the row number. */
+  onCellMenu?: (menu: CellMenuAt) => void;
   /** When given, clicking a cell edits just that cell in place. */
   onEditCell?: (rowId: string, patch: Partial<RowFields>) => void;
   onOpenSection: (sectionId: string) => void;
@@ -166,6 +186,12 @@ function shrunkWidths(columns: { key: string; width: number; min?: number }[], a
   return columns.map((c, i) => ((fixed[i] ?? (flexTotal ? (c.width / flexTotal) * left : 0)) / across) * 100);
 }
 
+/** A clicked checkbox gives up the focus, or the next key press would make it show again. Keyboard users keep it. */
+function dropFocusAfterClick(event: React.MouseEvent<HTMLLabelElement>) {
+  const box = event.currentTarget.control;
+  if (event.detail > 0) setTimeout(() => box?.blur());
+}
+
 export function SheetTable(props: ViewProps) {
   const { layout, sections } = props;
   // `zoom` shrinks the whole table so it fits the screen without sideways scrolling, where the browser can do it.
@@ -205,6 +231,40 @@ export function SheetTable(props: ViewProps) {
   const [active, setActive] = useState<{ rowId: string; cell: FillCell } | null>(null);
   const inline = !props.readOnly && !shrunk && props.onEditCell ? props.onEditCell : null;
 
+  // The dragged rows are held in a ref, so the very first drag-over already knows them.
+  const dragged = useRef<ReadonlySet<string> | null>(null);
+  const [drop, setDrop] = useState<DropPlace | null>(null);
+  const endDrag = () => {
+    dragged.current = null;
+    setDrop(null);
+  };
+  /** Lets the dragged rows land on this table row: at the top of a group, or either side of a task row. */
+  const dropOn = (sectionId: string, rowId?: string) => {
+    const place = (event: React.DragEvent): DropPlace => {
+      const box = event.currentTarget.getBoundingClientRect();
+      return { sectionId, rowId, after: rowId ? event.clientY > box.top + box.height / 2 : undefined };
+    };
+    return {
+      onDragOver: (event: React.DragEvent) => {
+        if (!dragged.current) return;
+        event.preventDefault();
+        const next = place(event);
+        if (drop?.sectionId !== sectionId || drop.rowId !== rowId || drop.after !== next.after) setDrop(next);
+      },
+      onDrop: (event: React.DragEvent) => {
+        if (!dragged.current) return;
+        event.preventDefault();
+        props.onMoveRows?.(dragged.current, place(event));
+        endDrag();
+      },
+    };
+  };
+  const selectable = Boolean(inline && props.onSelectRow);
+  const shownIds = sections.flatMap((s) => s.rows.map((row) => row.id));
+  const pickedShown = shownIds.filter((id) => props.selectedRows?.has(id)).length;
+  const dropClass = (sectionId: string, rowId?: string) =>
+    drop?.sectionId !== sectionId || drop.rowId !== rowId ? "" : rowId && !drop.after ? "drop-before" : "drop-after";
+
   const openOnKey = (rowId: string) => (event: React.KeyboardEvent) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -230,7 +290,24 @@ export function SheetTable(props: ViewProps) {
           <tr>
             {columns.map((c) => (
               <th key={c.key} scope="col">
-                {c.header}
+                {c.key === "sno" && selectable ? (
+                  <span className={`row-no whitespace-nowrap ${pickedShown > 0 ? "picking" : ""}`}>
+                    <span className="row-text">{c.header}</span>
+                    <label className="no-print row-check" data-keeps-selection title="Select all rows" onClick={dropFocusAfterClick}>
+                      <input
+                        type="checkbox"
+                        aria-label="Select all rows"
+                        checked={shownIds.length > 0 && pickedShown === shownIds.length}
+                        ref={(box) => {
+                          if (box) box.indeterminate = pickedShown > 0 && pickedShown < shownIds.length;
+                        }}
+                        onChange={(event) => props.onSelectAllRows?.(event.target.checked)}
+                      />
+                    </label>
+                  </span>
+                ) : (
+                  c.header
+                )}
               </th>
             ))}
           </tr>
@@ -238,7 +315,7 @@ export function SheetTable(props: ViewProps) {
         <tbody>
           {sections.map((section, at) => (
             <Fragment key={section.id}>
-              <tr className={toneOf(props, section) ? `toned ${toneOf(props, section)}` : ""}>
+              <tr className={`${toneOf(props, section) ? `toned ${toneOf(props, section)}` : ""} ${dropClass(section.id)}`} {...dropOn(section.id)}>
                 <td colSpan={columns.length} className="band">
                   <span className="inline-flex items-center gap-3">
                     <RichText text={section.component} />
@@ -247,7 +324,7 @@ export function SheetTable(props: ViewProps) {
                 </td>
               </tr>
               {section.rows.length === 0 && (
-                <tr className={`toned tone-end ${toneOf(props, section)}`}>
+                <tr className={`toned tone-end ${toneOf(props, section)}`} {...dropOn(section.id)}>
                   <td colSpan={columns.length} className="text-center text-sm text-muted">
                     {emptyText(props.filtered)}{" "}
                     {!props.filtered && !props.readOnly && (
@@ -262,8 +339,19 @@ export function SheetTable(props: ViewProps) {
                 <tr
                   key={row.id}
                   data-row={row.id}
-                  className={`task-row toned ${toneOf(props, section)} ${i === section.rows.length - 1 ? "tone-end" : ""} ${flashClass(props, row)}`}
+                  className={`task-row toned ${toneOf(props, section)} ${i === section.rows.length - 1 ? "tone-end" : ""} ${flashClass(props, row)} ${
+                    props.selectedRows?.has(row.id) ? "row-picked" : ""
+                  } ${dropClass(section.id, row.id)}`}
                   tabIndex={0}
+                  {...dropOn(section.id, row.id)}
+                  onContextMenu={(event) => {
+                    const td = (event.target as HTMLElement).closest("td");
+                    // The comments, and a cell being typed in, keep the browser's own menu.
+                    if (!inline || !props.onCellMenu || !td || td.classList.contains("editing") || td.classList.contains("comments-cell")) return;
+                    event.preventDefault();
+                    const cell = (td.dataset.cell as FillCell | undefined) ?? null;
+                    props.onCellMenu({ rowId: row.id, cell, x: event.clientX, y: event.clientY, anchor: td.getBoundingClientRect() });
+                  }}
                   onClick={(event) => {
                     const td = (event.target as HTMLElement).closest("td");
                     if (td?.classList.contains("editing")) return;
@@ -278,7 +366,7 @@ export function SheetTable(props: ViewProps) {
                     else props.onOpenRow(row.id, cell);
                   }}
                   onKeyDown={(event) => {
-                    if ((event.target as HTMLElement).closest("td.editing")) return;
+                    if ((event.target as HTMLElement).closest("td.editing, .row-check")) return;
                     openOnKey(row.id)(event);
                   }}
                 >
@@ -295,15 +383,60 @@ export function SheetTable(props: ViewProps) {
                       return (
                         <td
                           key={c.key}
-                          className={`cell whitespace-nowrap text-center text-muted ${inline ? "row-handle" : ""}`}
-                          title={inline ? "Open the whole row" : undefined}
+                          className={`cell whitespace-nowrap text-center text-muted ${inline ? "row-handle select-none" : ""}`}
+                          title={inline ? "Drag to move the row, click to open it" : undefined}
+                          draggable={Boolean(inline && props.onMoveRows)}
+                          onDragStart={(event) => {
+                            // A picked row takes the other picked rows with it.
+                            const ids = props.selectedRows?.has(row.id) ? props.selectedRows : new Set([row.id]);
+                            event.dataTransfer.effectAllowed = "move";
+                            event.dataTransfer.setData("text/plain", `${ids.size} ${ids.size === 1 ? "row" : "rows"}`);
+                            dragged.current = ids;
+                          }}
+                          onDragEnd={endDrag}
                         >
                           <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
                             {/* A row without a star keeps its space, so the numbers stay in line. */}
                             {props.star && !hasStar(props, row) ? <span className="w-6" aria-hidden /> : <RowStar row={row} props={props} />}
-                            {cellContent(c.key, row, props)}
+                            {selectable ? (
+                              // The checkbox takes the number's place while the row is pointed at or picked.
+                              <span className="row-no">
+                                <span className="row-text">{cellContent(c.key, row, props)}</span>
+                                <label
+                                  className="no-print row-check"
+                                  title="Select this row (Shift + click for a range)"
+                                  // Clicks here only tick the box; they don't open the row.
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    dropFocusAfterClick(event);
+                                  }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`Select row ${props.serial.get(row.id) ?? ""}`}
+                                    checked={props.selectedRows?.has(row.id) ?? false}
+                                    onChange={(event) => props.onSelectRow?.(row.id, (event.nativeEvent as MouseEvent).shiftKey ? "range" : "toggle")}
+                                  />
+                                </label>
+                              </span>
+                            ) : (
+                              cellContent(c.key, row, props)
+                            )}
                           </span>
-                          {inline && <Maximize2 className="no-print row-handle-icon mx-auto mt-1 h-3.5 w-3.5" aria-hidden />}
+                          {inline && (
+                            <button
+                              type="button"
+                              className="no-print row-handle-icon mx-auto mt-1 flex h-5 w-5 items-center justify-center rounded hover:bg-raised hover:text-ink"
+                              aria-label={`Open row ${props.serial.get(row.id) ?? ""}`}
+                              title="Open the whole row"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                props.onOpenRow(row.id);
+                              }}
+                            >
+                              <Maximize2 className="h-3.5 w-3.5" aria-hidden />
+                            </button>
+                          )}
                         </td>
                       );
                     }

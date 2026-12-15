@@ -12,7 +12,7 @@ const week = (pmu: "khelo-india" | "sgm", rows: ReturnType<typeof blankRow>[], w
   updatedAt: "",
   updatedBy: "",
 });
-const entry = (latest: Week): Entry => ({ pmu: latest.pmu, weekCount: 1, latest, openComments: 0 });
+const entry = (latest: Week): Entry => ({ pmu: latest.pmu, weekCount: 1, latest });
 const items = (rows: ReturnType<typeof blankRow>[], followups: Followup[] = []) => trackedItems([entry(week("khelo-india", rows))], followups);
 const follow = (rowId: string, over: Partial<Followup> = {}): Followup => ({ pmu: "khelo-india", rowId, cadence: null, nextOn: null, note: "", lastAt: null, lastBy: null, ...over });
 
