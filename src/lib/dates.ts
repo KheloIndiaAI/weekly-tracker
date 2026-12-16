@@ -37,6 +37,16 @@ export function uploadWeek(existing: string[], today: string): string {
   return existing.find((week) => mondayOf(week) === monday) ?? monday;
 }
 
+/**
+ * The sheet a new week is carried over from: the latest earlier one. Null when this week already has a sheet, or there
+ * is no earlier sheet to carry. `existing` is newest first.
+ */
+export function weekToCarry(existing: string[], today: string): string | null {
+  const monday = mondayOf(today);
+  if (existing.some((week) => mondayOf(week) === monday)) return null;
+  return existing.find((week) => week < monday) ?? null;
+}
+
 /** "03-Dec-2026", the format the Excel sheet uses. */
 export function formatSheetDate(iso: string): string {
   const [y, m, d] = iso.split("-");

@@ -21,7 +21,7 @@
 //    and get back rows to add. Nothing is stored here: the rows are added by the browser like any other edit.
 
 import type { Comment } from "../src/lib/comments";
-import { todayISO } from "../src/lib/dates";
+import { mondayOf, todayISO, weekToCarry } from "../src/lib/dates";
 import { applyOp, carryForward, cleanSections, isDone, newId, type FillCell, type Section, type Week } from "../src/lib/sheet";
 import type { Priority } from "../src/lib/priorities";
 import { toNotices, type NoticeKind, type NoticeRecord } from "../src/lib/notifications";
@@ -112,6 +112,35 @@ async function listWeeks(env: Env, pmu: PmuId): Promise<string[]> {
     .bind(pmu)
     .all<{ week_of: string }>();
   return results.map((r) => r.week_of);
+}
+
+const markRolledOver = (env: Env, pmu: PmuId, monday: string) =>
+  env.DB.prepare("INSERT OR IGNORE INTO week_rollovers (pmu, week_of) VALUES (?, ?)").bind(pmu, monday);
+
+/**
+ * The first time a PMU's sheets are opened in a new week, that week's sheet is made from the latest one, rows and all.
+ * It happens once per week, so a sheet deleted afterwards stays deleted. Never stops the request that triggered it.
+ */
+async function rollOver(env: Env, pmu: PmuId): Promise<void> {
+  try {
+    const today = todayISO();
+    const from = weekToCarry(await listWeeks(env, pmu), today);
+    if (!from) return;
+    const monday = mondayOf(today);
+    const done = await env.DB.prepare("SELECT 1 FROM week_rollovers WHERE pmu = ? AND week_of = ?").bind(pmu, monday).first();
+    const source = done ? null : await getWeek(env, pmu, from);
+    if (!source) return;
+    const now = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO weeks (pmu, week_of, data, version, created_at, updated_at, updated_by) VALUES (?1, ?2, ?3, 1, ?4, ?4, ?5)"
+      ).bind(pmu, monday, JSON.stringify(carryForward(source.sections, false)), now, "Weekly carry-over"),
+      markRolledOver(env, pmu, monday),
+    ]);
+  } catch (err) {
+    // Until the week_rollovers table exists (the database update hasn't been applied), everything else still works.
+    console.error("[rollover] could not start the new week:", err);
+  }
 }
 
 async function getWeek(env: Env, pmu: PmuId, weekOf: string) {
@@ -326,6 +355,7 @@ async function overview(env: Env, user: User): Promise<Response> {
   if (user.pmu) return fail("Only the super admin can see the overview.", 403);
   const entries = await Promise.all(
     PMU_IDS.map(async (pmu) => {
+      await rollOver(env, pmu);
       const weeks = await listWeeks(env, pmu);
       return { pmu, weekCount: weeks.length, latest: weeks[0] ? await getWeek(env, pmu, weeks[0]) : null };
     })
@@ -690,7 +720,10 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
   if (method !== "GET" && !canEdit(user, pmu)) return fail(READ_ONLY, 403);
 
   if (!weekOf) {
-    if (method === "GET") return json({ weeks: await listWeeks(env, pmu) });
+    if (method === "GET") {
+      await rollOver(env, pmu);
+      return json({ weeks: await listWeeks(env, pmu) });
+    }
     if (method === "POST") return createWeek(req, env, user, pmu);
   } else {
     if (method === "GET") {
@@ -704,6 +737,10 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
       await env.DB.prepare("DELETE FROM comments WHERE pmu = ? AND week_of = ?").bind(pmu, weekOf).run();
       await removeWeekCells(env.DB, pmu, weekOf);
       await dropNotices(env, "pmu = ? AND week_of = ?", pmu, weekOf);
+      // Deleting this week's sheet must not bring back an automatic copy of last week's.
+      await markRolledOver(env, pmu, mondayOf(weekOf))
+        .run()
+        .catch((err) => console.error("[rollover] could not record the deleted week:", err));
       return json({ ok: true });
     }
   }

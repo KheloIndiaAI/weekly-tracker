@@ -282,6 +282,10 @@ export function TrackerPage({
 
   // ---------- Loading ----------
 
+  /** The newest week's date, which the address leaves out so that a reload or bookmark opens whatever is newest. */
+  const newestRef = useRef<string | null>(null);
+  const addressWeek = useCallback((weekOf: string) => setQuery("week", weekOf === newestRef.current ? null : weekOf), []);
+
   const loadWeek = useCallback(
     async (weekOf: string | null) => {
       if (!weekOf) {
@@ -297,12 +301,12 @@ export function TrackerPage({
         ]);
         setWeek(loaded);
         setComments(notes);
-        setQuery("week", loaded.weekOf);
+        addressWeek(loaded.weekOf);
       } catch (err) {
         fail(err);
       }
     },
-    [pmu, fail]
+    [pmu, fail, addressWeek]
   );
 
   useEffect(() => {
@@ -312,6 +316,7 @@ export function TrackerPage({
         const { weeks: list } = await api<{ weeks: string[] }>(`/api/pmus/${pmu}/weeks`);
         if (!live) return;
         setWeeks(list);
+        newestRef.current = list[0] ?? null;
         const asked = new URLSearchParams(window.location.search).get("week");
         await loadWeek(asked && list.includes(asked) ? asked : (list[0] ?? null));
       } catch (err) {
@@ -341,6 +346,7 @@ export function TrackerPage({
           api<{ weeks: string[] }>(`/api/pmus/${pmu}/weeks`),
         ]);
         setWeeks(list);
+        newestRef.current = list[0] ?? null;
         if (!sending.current && !queue.current.length && weekRef.current?.weekOf === latest.weekOf && latest.updatedAt !== weekRef.current.updatedAt) {
           setWeek(latest);
         }
@@ -976,6 +982,7 @@ ${update.status}`;
       await api(`/api/pmus/${pmu}/weeks/${week.weekOf}`, "DELETE");
       const rest = (weeks ?? []).filter((w) => w !== week.weekOf);
       setWeeks(rest);
+      newestRef.current = rest[0] ?? null;
       await loadWeek(rest[0] ?? null);
       show(`Deleted the week of ${weekRange(week.weekOf)}`);
     } catch (err) {
@@ -988,7 +995,8 @@ ${update.status}`;
       const { week: created } = await api<{ week: Week }>(`/api/pmus/${pmu}/weeks`, "POST", body);
       setWeeks((list) => [...new Set([created.weekOf, ...(list ?? [])])].sort((a, b) => b.localeCompare(a)));
       setWeek(created);
-      setQuery("week", created.weekOf);
+      if (!newestRef.current || created.weekOf > newestRef.current) newestRef.current = created.weekOf;
+      addressWeek(created.weekOf);
       setEditing(null);
       showAll();
       return true;
@@ -1787,8 +1795,16 @@ function ImportSheet({
 }) {
   const layout = PMUS[pmu].layout;
   const [result, setResult] = useState<(ImportResult & { fileName: string }) | null>(null);
-  // An upload is saved as the week it is made in, whatever date the file carries.
-  const [weekOf, setWeekOf] = useState(() => uploadWeek(existing, todayISO()));
+  // Whoever uploads says which week the file is for. Nothing is picked for them.
+  const [picked, setPicked] = useState("");
+  const [otherDate, setOtherDate] = useState(false);
+  const weekOf = picked ? uploadWeek(existing, picked) : "";
+  const thisWeek = mondayOf(todayISO());
+  const choices = [
+    { title: "Last week", date: addDays(thisWeek, -7) },
+    { title: "This week", date: thisWeek },
+    { title: "Next week", date: addDays(thisWeek, 7) },
+  ];
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   /** How far the reading has got, which for a picture takes a while. */
@@ -1882,14 +1898,53 @@ function ImportSheet({
                 ))}
               </ul>
             </div>
-            <label className="block">
-              <span className={label}>Save as the week of</span>
-              <input type="date" className={`${field} min-h-11`} value={weekOf} onChange={(event) => setWeekOf(event.target.value)} />
-              <span className={`mt-1 block text-xs ${taken ? "text-warn" : "text-muted"}`}>
-                {result.weekOf && mondayOf(result.weekOf) !== mondayOf(weekOf) ? `The file is for ${weekRange(result.weekOf)}. ` : ""}
-                {taken ? "A sheet for this week exists and will be replaced." : weekRange(weekOf)}
-              </span>
-            </label>
+            <fieldset>
+              <legend className={label}>Which week is this file for?</legend>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {choices.map((choice) => {
+                  const on = !otherDate && picked === choice.date;
+                  return (
+                    <label
+                      key={choice.title}
+                      className={`cursor-pointer rounded-xl border p-3 focus-within:ring-2 focus-within:ring-accent ${on ? "border-accent bg-accent-soft" : "border-line hover:border-accent"}`}
+                    >
+                      <input
+                        type="radio"
+                        name="upload-week"
+                        className="sr-only"
+                        checked={on}
+                        onChange={() => {
+                          setOtherDate(false);
+                          setPicked(choice.date);
+                        }}
+                      />
+                      <span className="block text-sm font-semibold">{choice.title}</span>
+                      <span className="block text-xs text-muted">{weekRange(choice.date)}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <label className="mt-3 flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="upload-week"
+                  className="h-4 w-4 accent-[var(--c-accent)]"
+                  checked={otherDate}
+                  onChange={() => {
+                    setOtherDate(true);
+                    setPicked("");
+                  }}
+                />
+                Another week
+              </label>
+              {otherDate && (
+                <input type="date" aria-label="Any date in that week" className={`${field} mt-2 min-h-11`} value={picked} onChange={(event) => setPicked(event.target.value)} />
+              )}
+              <p className={`mt-2 text-xs ${taken ? "text-warn" : "text-muted"}`} role="status">
+                {result.weekOf && (!weekOf || mondayOf(result.weekOf) !== mondayOf(weekOf)) ? `The file is dated ${weekRange(result.weekOf)}. ` : ""}
+                {!weekOf ? "Pick a week to import." : taken ? `A sheet for ${weekRange(weekOf)} exists and will be replaced.` : `Saves as ${weekRange(weekOf)}.`}
+              </p>
+            </fieldset>
           </>
         )}
       </div>
