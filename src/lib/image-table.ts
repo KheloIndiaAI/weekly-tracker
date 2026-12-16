@@ -75,6 +75,37 @@ export function estimateSkew(gray: Uint8Array, width: number, height: number): n
   return search(rough - 0.25, rough + 0.25, 0.05);
 }
 
+/** How far around a pixel is looked at to tell whether it lies in a dark fill: wider than bold lettering. */
+const AROUND = 16;
+
+/**
+ * The grey picture with its dark fills turned light. A header filled dark, with white text, has borders lighter
+ * than the fill; turned over, they are darker than their surroundings like every other border. Thin lines and
+ * letters on light paper are never most of what is around them, so they stay as they are.
+ */
+function liftDarkFills(gray: Uint8Array, width: number, height: number, limit: number): Uint8Array {
+  // How many dark pixels lie above and to the left of each corner, so any box can be counted at once.
+  const across = width + 1;
+  const sums = new Uint32Array(across * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let row = 0;
+    for (let x = 0; x < width; x++) {
+      if (gray[y * width + x] < limit) row++;
+      sums[(y + 1) * across + x + 1] = sums[y * across + x + 1] + row;
+    }
+  }
+  const lifted = new Uint8Array(gray);
+  for (let y = 0; y < height; y++) {
+    const [top, bottom] = [Math.max(y - AROUND, 0), Math.min(y + AROUND + 1, height)];
+    for (let x = 0; x < width; x++) {
+      const [left, right] = [Math.max(x - AROUND, 0), Math.min(x + AROUND + 1, width)];
+      const dark = sums[bottom * across + right] - sums[top * across + right] - sums[bottom * across + left] + sums[top * across + left];
+      if (dark * 2 > (right - left) * (bottom - top)) lifted[y * width + x] = 255 - gray[y * width + x];
+    }
+  }
+  return lifted;
+}
+
 /** A stretch of line pixels: in row `at` from `from` to `to`, or in column `at` when running down. */
 interface Run {
   at: number;
@@ -159,8 +190,13 @@ const percentile = (values: number[], share: number) => values.sort((a, b) => a 
 
 export function analysePicture(rgba: Uint8ClampedArray, width: number, height: number): Analysis {
   const gray = grayscale(rgba, width, height);
-  const runsAcross = findRuns(gray, width, height, false);
-  const runsDown = findRuns(gray, width, height, true);
+  // Darker than this is a dark fill, judged against how light the picture is as a whole.
+  const sample: number[] = [];
+  for (let p = 0; p < gray.length; p += 97) sample.push(gray[p]);
+  const limit = Math.max(percentile(sample, 0.85), 100) * 0.55;
+  const lines = liftDarkFills(gray, width, height, limit);
+  const runsAcross = findRuns(lines, width, height, false);
+  const runsDown = findRuns(lines, width, height, true);
   const across = joinRuns(runsAcross);
   const down = joinRuns(runsDown);
 
@@ -191,7 +227,7 @@ export function analysePicture(rgba: Uint8ClampedArray, width: number, height: n
       }
       // The middle value is the cell's background: its text covers the smaller part.
       const [r, g, b, level] = samples.map((values) => percentile(values, 0.5));
-      const dark = level < 110;
+      const dark = level < limit;
       for (let y = y0; y < y1; y++) {
         for (let p = y * width + x0; p < y * width + x1; p++) {
           // Every cell comes out as black on white, whatever its colour and however the light falls on it.

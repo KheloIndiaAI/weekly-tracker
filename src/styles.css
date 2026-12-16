@@ -672,8 +672,16 @@ dialog.sheet[open] {
   .sheet-table td.band {
     position: static;
   }
+  /* On screen the box around the sheet draws its top edge, and paper drops that box. */
+  .sheet-table thead th {
+    border-top: 1px solid var(--c-grid);
+  }
   .sheet-table tr {
     break-inside: avoid;
+  }
+  /* A group's heading never ends a page on its own. */
+  .sheet-table tr:has(> td.band) {
+    break-after: avoid;
   }
   * {
     print-color-adjust: exact;

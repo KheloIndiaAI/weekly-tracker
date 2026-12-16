@@ -50,6 +50,28 @@ describe("readTable", () => {
     expect(table.warnings).toEqual(["No Responsibility or Next Steps column was found. If the table is split across pages sideways, put all its columns on one page."]);
   });
 
+  it("reads a row cut in two by a page break, where neither page draws a line at the cut", () => {
+    // Borders run down to 80, but the last line across is at 40.
+    const first = page([0, 20, 40], [0, 20, 40], [...header, ...text("1", 5, 35), ...text("Done", 145, 35), ...text("2", 5, 55), ...text("Review the", 145, 55)]);
+    first.down = first.down.map((line) => ({ ...line, to: 80 }));
+    // And on the next page they start at 0, with the first line across at 20.
+    const second = page([20, 40], [20, 40], [...text("proposals", 145, 15), ...text("3", 5, 35), ...text("Send letter", 145, 35)]);
+    second.down = second.down.map((line) => ({ ...line, from: 0 }));
+
+    const { sections } = buildSections(readTable([first, second], "tracker")!.rows, "tracker");
+
+    expect(sections.flatMap((s) => s.rows.map((r) => r.task))).toEqual(["Done", "Review the proposals", "Send letter"]);
+  });
+
+  it("finds a header with no line above it", () => {
+    const content = page([20, 40], [20, 40], [...text("S.No.", 5, 15), ...text("Task", 145, 15), ...text("Status", 345, 15), ...text("1", 5, 35), ...text("Send letter", 145, 35)]);
+    content.down = content.down.map((line) => ({ ...line, from: 0 }));
+
+    const rows = readTable([content], "tracker")!.rows;
+
+    expect(rows.map((r) => r.cells.task?.text)).toEqual(["Send letter"]);
+  });
+
   it("reads a heading across the table as a group, keeping new lines and bold words", () => {
     const content = page(
       [0, 20, 40, 80],

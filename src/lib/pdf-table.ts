@@ -81,6 +81,31 @@ function joinLines(lines: Line[]): Rule[] {
   });
 }
 
+/**
+ * A page break in the middle of a row, and some printouts above the header, leave a table open: no line across
+ * where it ends. Its upright borders still stop there, so this gives the lines that close it.
+ */
+function openEnds(across: Line[], down: Rule[]): Line[] {
+  const ends = down.flatMap((rule) => rule.spans.flatMap((span) => span.map((y) => ({ x: rule.at, y })))).sort((a, b) => a.y - b.y);
+  const groups: (typeof ends)[] = [];
+  for (const end of ends) {
+    const last = groups[groups.length - 1];
+    if (last && end.y - last[last.length - 1].y <= 1.5) last.push(end);
+    else groups.push([end]);
+  }
+  return groups.flatMap((group) => {
+    const at = group.reduce((sum, end) => sum + end.y, 0) / group.length;
+    const xs = group.map((end) => end.x);
+    const [from, to] = [Math.min(...xs), Math.max(...xs)];
+    // A table ends where two or more of its borders stop and none runs on past.
+    const open =
+      to - from > 40 &&
+      !down.some((rule) => rule.spans.some(([top, bottom]) => top < at - 3 && bottom > at + 3)) &&
+      !across.some((line) => Math.abs(line.at - at) <= 3 && line.from < to && line.to > from);
+    return open ? [{ at, from, to }] : [];
+  });
+}
+
 const covers = (rule: Rule, position: number) => rule.spans.some(([from, to]) => position >= from - 1 && position <= to + 1);
 
 /** The positions of the borders that cross `position`, in order. */
@@ -317,8 +342,9 @@ export function readTable(pages: PageContent[], layout: Layout): TableRead | nul
   let hadPriorities = false;
 
   pages.forEach((page, pageIndex) => {
-    const across = joinLines(page.across);
     const down = joinLines(page.down);
+    // Not for a picture: a screenshot cut through a row would turn the sliver into a row of its own.
+    const across = joinLines(page.scanned ? page.across : [...page.across, ...openEnds(page.across, down)]);
     const header = findHeader(page, across, down);
     if (header) {
       if (!columns) weekOf = findWeekDate(page, header);

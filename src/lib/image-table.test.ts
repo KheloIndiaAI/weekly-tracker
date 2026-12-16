@@ -51,6 +51,25 @@ describe("pictures of a sheet", () => {
     expect(result.warnings?.[0]).toContain("picture");
   });
 
+  it("finds the borders of a header filled dark, whose lines are lighter than the fill", () => {
+    const data = picture();
+    // Fill the header dark, with mid grey borders between its cells and around it, as the app's own sheets have.
+    for (let y = YS[0]; y < YS[1] + 3; y++) {
+      for (let x = XS[0]; x < XS[4] + 3; x++) {
+        const border = y < YS[0] + 3 || y >= YS[1] || XS.some((at) => x >= at && x < at + 3);
+        const level = border ? 128 : 89;
+        data.set([level, level, level, 255], (y * WIDTH + x) * 4);
+      }
+    }
+
+    const found = analysePicture(data, WIDTH, HEIGHT);
+
+    const middle = (YS[0] + YS[1]) / 2;
+    const uprights = found.down.filter((line) => line.from < middle && line.to > middle).map((line) => line.at);
+    expect(XS.every((x) => uprights.some((at) => Math.abs(at - x - 1) <= 4))).toBe(true);
+    expect([YS[0], YS[1]].every((y) => found.across.some((line) => Math.abs(line.at - y - 1) <= 4))).toBe(true);
+  });
+
   it("measures how far a photo is turned", () => {
     const tilted = grayscale(picture(0.03), WIDTH, HEIGHT);
     expect(estimateSkew(tilted, WIDTH, HEIGHT)).toBeCloseTo(1.72, 0);

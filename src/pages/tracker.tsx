@@ -1454,7 +1454,8 @@ ${update.status}`;
                   </div>
                 )}
                 <SheetTable
-                  zoom={narrow ? zoom : undefined}
+                  // A print can pass for a phone's width half way through; shrinking then leaves blank pages behind.
+                  zoom={narrow && !printing ? zoom : undefined}
                   layout={layout}
                   sections={visible}
                   tones={tones}
